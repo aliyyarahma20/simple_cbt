@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { InlineMath } from "react-katex";
+import "katex/dist/katex.min.css";
 
 /* ───────────────────────── Tipe data ─────────────────────────
  * API /api/import (dry run) perlu mengirim `butir` di tiap file:
@@ -45,12 +48,35 @@ export type FileUntukPeriksa = {
   butir?: ItemPeriksa[];
 };
 
+export type OpsiIdentitas = {
+  subjects: { id: string; name: string; code: string | null }[];
+  classes: { id: string; name: string; grade: string }[];
+  teachers: { id: string; full_name: string }[];
+};
+
+export type PilihanIdentitas = {
+  subject_id: string;
+  class_id: string;
+  exam_type: "" | "UTS" | "UAS" | "DAILY" | "OTHER";
+  teacher_id: string;
+};
+
+export type IdentitasPerFile = Record<number, PilihanIdentitas>;
+
 type Props = {
   files: FileUntukPeriksa[];
-  queue: number[]; // urutan indeks file yang diperiksa
+  queue: number[];
   marks: Marks;
   onMark: (key: string, value: Penanda | null) => void;
   onClose: () => void;
+
+  identitasOptions?: OpsiIdentitas;
+  identitasValues: IdentitasPerFile;
+  onIdentitasChange: (
+    fileIndex: number,
+    field: keyof PilihanIdentitas,
+    value: string
+  ) => void;
 };
 
 /* ───────────────────────── Gaya ───────────────────────── */
@@ -96,6 +122,14 @@ const css = `
 .rv-img { display: block; max-width: 100%; max-height: 320px; margin: 12px 0 0; border-radius: 10px; border: 1px solid var(--line); }
 .rv-rumus { margin-top: 12px; display: grid; gap: 6px; }
 .rv-rumus code { display: block; background: #f1f5fb; border-radius: 8px; padding: 8px 10px; font-size: 12.5px; overflow-x: auto; }
+.rv-math {
+  overflow-x: auto;
+  padding: 8px 10px;
+  font-size: 16px;
+}
+.rv-math math {
+  font-size: 1.1em;
+}
 .rv-opsi { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 8px; }
 .rv-opsi li { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 14px; line-height: 1.5; }
 .rv-opsi li[data-ok="true"] { border-color: #86d3a3; background: #effaf3; }
@@ -168,8 +202,20 @@ const IconBig = ({ ok }: { ok: boolean }) => (
 );
 
 /* ───────────────────────── Komponen ───────────────────────── */
-
-export default function PeriksaSoal({ files, queue, marks, onMark, onClose }: Props) {
+export default function PeriksaSoal({
+  files,
+  queue,
+  marks,
+  onMark,
+  onClose,
+  identitasOptions = {
+    subjects: [],
+    classes: [],
+    teachers: [],
+  },
+  identitasValues,
+  onIdentitasChange,
+}: Props) {
   const [pos, setPos] = useState(0);
   const [cursor, setCursor] = useState(0);
   const [onlyIssues, setOnlyIssues] = useState(false);
@@ -203,13 +249,18 @@ export default function PeriksaSoal({ files, queue, marks, onMark, onClose }: Pr
     advance();
   }
 
-  const barisIdentitas = [
-    { label: "Mata pelajaran", value: file.mapel, wajib: true },
-    { label: "Kelas", value: file.kelas, wajib: true },
-    { label: "Jenis ujian", value: file.jenis, wajib: true },
-    { label: "Guru", value: file.guru, wajib: false },
-  ];
-  const kosongWajib = barisIdentitas.filter((r) => r.wajib && !r.value?.trim());
+  const identitas = identitasValues?.[fi] ?? {
+    subject_id: "",
+    class_id: "",
+    exam_type: "",
+    teacher_id: "",
+  };
+
+  const kosongWajib = [
+    !identitas.subject_id && "Mata pelajaran",
+    !identitas.class_id && "Kelas",
+    !identitas.exam_type && "Jenis ujian",
+  ].filter(Boolean) as string[];
   const idMark = marks[kunciIdentitas(fi)];
 
   function konfirmasiIdentitas(v: Penanda) {
@@ -329,7 +380,18 @@ export default function PeriksaSoal({ files, queue, marks, onMark, onClose }: Pr
       <div className="rv-scroll" ref={scrollRef}>
         <div className="rv-in">
           {phase === "identitas" ? (
-            <Identitas rows={barisIdentitas} kosong={kosongWajib} mark={idMark} />
+            <Identitas
+              options={identitasOptions}
+              values={identitas}
+              detected={{
+                subject: files[fi]?.mapel,
+                className: files[fi]?.kelas,
+                teacher: files[fi]?.guru,
+              }}
+              onChange={(field, value) => onIdentitasChange(fi, field, value)}
+              kosong={kosongWajib}
+              mark={idMark}
+            />
           ) : items.length === 0 ? (
             <div className="rv-card rv-done">
               <IconBig ok />
@@ -445,6 +507,43 @@ export default function PeriksaSoal({ files, queue, marks, onMark, onClose }: Pr
 }
 
 /* ───────────────────────── Isi satu butir ───────────────────────── */
+function MathText({
+  text,
+  rumus = [],
+}: {
+  text: string;
+  rumus?: string[];
+}) {
+  const parts = text.split(/(\{\{rumus\d+\}\}|\$[^$]+\$)/g);
+
+  return (
+    <>
+      {parts.map((part, i) => {
+        const placeholder = part.match(/^\{\{rumus(\d+)\}\}$/);
+
+        if (placeholder) {
+          const index = Number(placeholder[1]) - 1;
+          const latex = rumus[index];
+
+          return latex ? (
+            <InlineMath key={i} math={latex.replace(/^\$|\$$/g, "")} />
+          ) : null;
+        }
+
+        if (part.startsWith("$") && part.endsWith("$")) {
+          return (
+            <InlineMath
+              key={i}
+              math={part.slice(1, -1)}
+            />
+          );
+        }
+
+        return <span key={i}>{part}</span>;
+      })}
+    </>
+  );
+}
 
 function Butir({ item, mark }: { item: ItemPeriksa; mark?: Penanda }) {
   const isBacaan = item.tipe === "bacaan";
@@ -484,20 +583,14 @@ function Butir({ item, mark }: { item: ItemPeriksa; mark?: Penanda }) {
         {mark === "flag" && <span className="rv-chip flag">Ditandai</span>}
       </div>
 
-      <p className={isBacaan ? "rv-teks rv-justify" : "rv-teks"}>{item.teks || "(teks kosong)"}</p>
+      <p className={isBacaan ? "rv-teks rv-justify" : "rv-teks"}>
+        <MathText text={item.teks || "(teks kosong)"} rumus={item.rumus} />
+      </p>
 
       {item.gambar?.map((src, i) => (
         // eslint-disable-next-line @next/next/no-img-element
         <img key={i} className="rv-img" src={src} alt={`Gambar ${i + 1}`} />
       ))}
-
-      {item.rumus && item.rumus.length > 0 && (
-        <div className="rv-rumus">
-          {item.rumus.map((r, i) => (
-            <code key={i}>{r}</code>
-          ))}
-        </div>
-      )}
 
       {item.opsi && item.opsi.length > 0 && (
         <ul className="rv-opsi">
@@ -506,7 +599,9 @@ function Butir({ item, mark }: { item: ItemPeriksa; mark?: Penanda }) {
             return (
               <li key={o.label} data-ok={benar} data-k={isPgk ? "pgk" : undefined}>
                 <b>{o.label}</b>
-                <span style={{ overflowWrap: "anywhere" }}>{o.teks}</span>
+                <span style={{ overflowWrap: "anywhere" }}>
+                  <MathText text={o.teks} rumus={item.rumus} />
+                </span>
                 {benar && <span className="k">Kunci</span>}
               </li>
             );
@@ -543,17 +638,258 @@ function Butir({ item, mark }: { item: ItemPeriksa; mark?: Penanda }) {
 }
 
 /* ───────────────────────── Identitas ujian ───────────────────────── */
+function SearchableField({
+  label,
+  value,
+  detectedLabel,
+  options,
+  placeholder,
+  onChange,
+  required = false,
+}: {
+  label: string;
+  value: string;
+  detectedLabel?: string | null;
+  options: { id: string; label: string }[];
+  placeholder: string;
+  onChange: (value: string) => void;
+  required?: boolean;
+}) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const wrapperRef = useRef<HTMLDivElement>(null);
+
+  const selected = options.find((item) => item.id === value);
+
+  const displayValue = selected?.label ?? detectedLabel ?? "";
+
+  useEffect(() => {
+    function handleOutsideClick(e: MouseEvent) {
+      if (
+        wrapperRef.current &&
+        !wrapperRef.current.contains(e.target as Node)
+      ) {
+        setOpen(false);
+        setEditing(false);
+        setQuery("");
+      }
+    }
+
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+    };
+  }, []);
+
+  const filtered = options.filter((item) =>
+    item.label.toLowerCase().includes(query.trim().toLowerCase())
+  );
+
+  const inputStyle: React.CSSProperties = {
+    width: "100%",
+    marginTop: 6,
+    padding: "11px 12px",
+    border: "1px solid var(--line)",
+    borderRadius: 10,
+    background: "#fff",
+    color: "var(--navy)",
+    font: "inherit",
+    fontSize: 14,
+    outlineOffset: 2,
+  };
+
+  return (
+    <div ref={wrapperRef} style={{ position: "relative" }}>
+      <label
+        style={{
+          display: "block",
+          fontSize: 13,
+          fontWeight: 700,
+          color: "var(--navy)",
+        }}
+      >
+        {label}
+        {required && <span style={{ color: "#dc2626" }}> *</span>}
+      </label>
+
+      <input
+        type="text"
+        value={editing ? query : displayValue}
+        placeholder={placeholder}
+        autoComplete="off"
+        style={inputStyle}
+        onFocus={() => {
+          setEditing(true);
+          setQuery("");
+          setOpen(true);
+        }}
+        onChange={(e) => {
+          const next = e.target.value;
+
+          setQuery(next);
+          setOpen(true);
+
+          // Pilihan lama dibatalkan ketika pengguna mulai mencari pengganti.
+          if (value) onChange("");
+        }}
+      />
+
+      {open && (
+        <div
+          style={{
+            position: "absolute",
+            zIndex: 20,
+            top: "100%",
+            left: 0,
+            right: 0,
+            maxHeight: 220,
+            overflowY: "auto",
+            marginTop: 4,
+            padding: 4,
+            background: "#fff",
+            border: "1px solid var(--line)",
+            borderRadius: 10,
+            boxShadow: "0 8px 24px rgba(18,56,92,.14)",
+          }}
+        >
+          {filtered.length > 0 ? (
+            filtered.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  onChange(item.id);
+                  setEditing(false);
+                  setQuery("");
+                  setOpen(false);
+                }}
+                style={{
+                  display: "block",
+                  width: "100%",
+                  padding: "10px 12px",
+                  border: 0,
+                  borderRadius: 7,
+                  background: item.id === value ? "#eef4fb" : "#fff",
+                  color: "var(--navy)",
+                  textAlign: "left",
+                  font: "inherit",
+                  fontSize: 13.5,
+                  cursor: "pointer",
+                }}
+              >
+                {item.label}
+              </button>
+            ))
+          ) : (
+            <div
+              style={{
+                padding: "11px 12px",
+                fontSize: 13,
+                color: "var(--muted)",
+              }}
+            >
+              Tidak ada pilihan yang cocok.
+            </div>
+          )}
+        </div>
+      )}
+
+      {!editing && detectedLabel && !selected && (
+        <p style={{ margin: "5px 0 0", fontSize: 11.5, color: "var(--muted)" }}>
+          Hasil deteksi parser — belum dicocokkan dengan database.
+        </p>
+      )}
+    </div>
+  );
+}
 
 function Identitas({
-  rows,
+  options,
+  values,
+  detected,
+  onChange,
   kosong,
   mark,
 }: {
-  rows: { label: string; value?: string | null; wajib: boolean }[];
-  kosong: { label: string }[];
+  options?: OpsiIdentitas;
+  values: PilihanIdentitas;
+  detected?: {
+    subject?: string | null;
+    className?: string | null;
+    teacher?: string | null;
+  };
+  onChange: (
+    field: keyof PilihanIdentitas,
+    value: string
+  ) => void;
+  kosong: string[];
   mark?: Penanda;
 }) {
-  const jenisKosong = kosong.some((k) => k.label === "Jenis ujian");
+  const safeOptions = options ?? {
+    subjects: [],
+    classes: [],
+    teachers: [],
+  };
+  const jenisOptions = [
+    { value: "UTS", label: "UTS (Ujian Tengah Semester)" },
+    { value: "UAS", label: "UAS (Ujian Akhir Semester)" },
+    { value: "DAILY", label: "Kuis / Ulangan Harian" },
+    { value: "OTHER", label: "Lainnya" },
+  ];
+
+  const fieldStyle: React.CSSProperties = {
+    width: "100%",
+    marginTop: 6,
+    padding: "11px 12px",
+    border: "1px solid var(--line)",
+    borderRadius: 10,
+    background: "#fff",
+    color: "var(--navy)",
+    font: "inherit",
+    fontSize: 14,
+    outlineOffset: 2,
+  };
+
+  const labelStyle: React.CSSProperties = {
+    display: "block",
+    fontSize: 13,
+    fontWeight: 700,
+    color: "var(--navy)",
+  };
+
+  function Field({
+    label,
+    value,
+    onValueChange,
+    children,
+    required = false,
+  }: {
+    label: string;
+    value: string;
+    onValueChange: (value: string) => void;
+    children: React.ReactNode;
+    required?: boolean;
+  }) {
+    return (
+      <div>
+        <label style={labelStyle}>
+          {label}
+          {required && (
+            <span style={{ color: "#dc2626" }}> *</span>
+          )}
+        </label>
+        <select
+          value={value}
+          onChange={(e) => onValueChange(e.target.value)}
+          style={fieldStyle}
+        >
+          {children}
+        </select>
+      </div>
+    );
+  }
 
   return (
     <article className="rv-card">
@@ -562,42 +898,78 @@ function Identitas({
         {mark === "ok" && <span className="rv-chip ok">Sudah benar</span>}
         {mark === "flag" && <span className="rv-chip flag">Ditandai</span>}
       </div>
-      <p style={{ margin: 0, fontSize: 13.5, color: "var(--muted)", lineHeight: 1.55 }}>
-        Pastikan data ini sesuai sebelum memeriksa soal.
+
+      <p style={{ margin: "0 0 18px", fontSize: 13.5, color: "var(--muted)", lineHeight: 1.55 }}>
+        Periksa dan sesuaikan identitas ujian. Pilihan awal akan mengikuti
+        hasil deteksi parser jika ditemukan kecocokan.
       </p>
 
-      <ul className="rv-idl">
-        {rows.map((r) => {
-          const ada = !!r.value?.trim();
-          return (
-            <li key={r.label} data-empty={!ada && r.wajib}>
-              <div style={{ minWidth: 0 }}>
-                <small>{r.label}</small>
-                {ada ? (
-                  <strong>{r.value}</strong>
-                ) : (
-                  <span className="none">{r.wajib ? "Belum terdeteksi" : "-"}</span>
-                )}
-              </div>
-              {ada && <span className="rv-chip ok">Terisi</span>}
-              {!ada && r.wajib && <span className="rv-chip warn">Wajib</span>}
-            </li>
-          );
-        })}
-      </ul>
+      <div style={{ display: "grid", gap: 16 }}>
+        <SearchableField
+          label="Mata pelajaran"
+          value={values.subject_id}
+          detectedLabel={detected?.subject}
+          placeholder="Cari mata pelajaran..."
+          required
+          options={safeOptions.subjects.map((subject) => ({
+            id: subject.id,
+            label: `${subject.name}${subject.code ? ` (${subject.code})` : ""}`,
+          }))}
+          onChange={(v) => onChange("subject_id", v)}
+        />
+
+        <SearchableField
+          label="Kelas"
+          value={values.class_id}
+          detectedLabel={detected?.className}
+          placeholder="Cari kelas..."
+          required
+          options={safeOptions.classes.map((kelas) => ({
+            id: kelas.id,
+            label: `${kelas.name} — ${kelas.grade}`,
+          }))}
+          onChange={(v) => onChange("class_id", v)}
+        />
+
+        <Field
+          label="Jenis ujian"
+          value={values.exam_type}
+          onValueChange={(v) => onChange("exam_type", v)}
+          required
+        >
+          <option value="">Pilih jenis ujian</option>
+          {jenisOptions.map((jenis) => (
+            <option key={jenis.value} value={jenis.value}>
+              {jenis.label}
+            </option>
+          ))}
+        </Field>
+
+        <SearchableField
+          label="Guru pengampu"
+          value={values.teacher_id}
+          detectedLabel={detected?.teacher}
+          placeholder="Cari guru (opsional)..."
+          options={safeOptions.teachers.map((teacher) => ({
+            id: teacher.id,
+            label: teacher.full_name,
+          }))}
+          onChange={(v) => onChange("teacher_id", v)}
+        />
+      </div>
 
       {kosong.length > 0 && (
         <div className="rv-warn">
-          <b>Data wajib kosong</b>
-          <ul>
-            <li>{kosong.map((k) => k.label).join(", ")} belum terdeteksi dari file.</li>
-            {jenisKosong && (
-              <li>Tanpa jenis ujian yang valid, file ini akan ditolak saat disimpan.</li>
-            )}
-            <li>Perbaiki di file sumber lalu unggah ulang.</li>
-          </ul>
+          <b>Identitas belum lengkap</b>
+          <p style={{ margin: "4px 0 0" }}>
+            Silakan pilih {kosong.join(", ")} sebelum melanjutkan.
+          </p>
         </div>
       )}
+
+      <p style={{ margin: "16px 0 0", fontSize: 12, color: "var(--muted)" }}>
+        * Wajib diisi. Guru pengampu bersifat opsional.
+      </p>
     </article>
   );
 }

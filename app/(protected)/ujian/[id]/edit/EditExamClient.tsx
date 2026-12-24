@@ -1,8 +1,11 @@
 
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import QuestionCard, { type Question } from "./QuestionsCard";
+import BacaanForm from "./BacaanForm";
+
 import {
   ArrowLeft,
   BookOpen,
@@ -22,6 +25,7 @@ import {
   Trash2,
   Settings2,
 } from "lucide-react";
+import MathText from "./MathText";
 
 
 type TabType = "informasi" | "soal" | "exam-lock";
@@ -39,16 +43,15 @@ type MonitoringSettings = {
 };
 
 const initialExam = {
-  subject: "Matematika",
-  className: "X TKJ",
-  type: "PAS",
-  date: "2025-09-10",
-  startTime: "08:00",
-  endTime: "10:00",
-  duration: 120,
-  description:
-    "Penilaian Akhir Semester mata pelajaran Matematika untuk kelas X TKJ.",
-  totalQuestions: 40,
+  subject: "",
+  className: "",
+  type: "",
+  date: "",
+  startTime: "",
+  endTime: "",
+  duration: 0,
+  description: "",
+  classId: "",
 };
 
 const monitoringOptions = [
@@ -85,6 +88,10 @@ const monitoringOptions = [
 ];
 
 export default function EditExamClient({ id }: EditExamClientProps) {
+
+  const [reload, setReload] = useState(0);
+  const [addPassage, setAddPassage] = useState(false);
+
   const router = useRouter();
 
   const [activeTab, setActiveTab] = useState<TabType>("informasi");
@@ -105,13 +112,54 @@ export default function EditExamClient({ id }: EditExamClientProps) {
 
   const [violationAction, setViolationAction] = useState("warning");
 
-  const [questions, setQuestions] = useState([
-    { id: 1, text: "Contoh soal matematika pertama" },
-    { id: 2, text: "Contoh soal matematika kedua" },
-    { id: 3, text: "Contoh soal matematika ketiga" },
-  ]);
+  const [questions, setQuestions] = useState<Question[]>([]);
 
-  const [saved, setSaved] = useState(false);
+  const [newQuestion, setNewQuestion] = useState<Question | null>(null);
+
+  const [opsi, setOpsi] = useState<{subjects: { id: string; name: string }[]; classes: { id: string; name: string }[]; }>({ subjects: [], classes: [] });
+
+  useEffect(() => {
+    const loadQuestions = async () => {
+      const res = await fetch(`/api/ujian?id=${encodeURIComponent(id)}&soal=1`, {
+        cache: "no-store",
+      });
+      if (res.ok) setQuestions(await res.json());
+      else alert("Gagal memuat soal");
+    };
+    loadQuestions();
+  }, [id, reload]);
+
+  const [ready, setReady] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const res = await fetch(`/api/ujian?id=${encodeURIComponent(id)}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error();
+        const row = await res.json();
+
+        setExam({
+          subject: row.subject,
+          className: row.className,
+          type: row.examType,
+          date: row.date ?? "",
+          startTime: row.startTime ?? "",
+          endTime: row.endAtTime ?? "",
+          duration: row.duration,
+          description: row.description ?? "",
+          classId: row.classId ?? "",
+        });
+        setReady(true);
+      } catch {
+        alert("Gagal memuat data ujian");
+      }
+    };
+
+    load();
+  }, [id]);
 
   const updateExam = (
     field: keyof typeof initialExam,
@@ -127,27 +175,63 @@ export default function EditExamClient({ id }: EditExamClientProps) {
     }));
   };
 
-  const handleAddQuestion = () => {
-    setQuestions((prev) => [
-      ...prev,
-      {
-        id: Date.now(),
-        text: `Soal baru ${prev.length + 1}`,
-      },
-    ]);
-  };
+ const handleAddQuestion = (type: "MULTIPLE_CHOICE" | "ESSAY" | "MULTIPLE_ANSWER") =>
+  setNewQuestion({
+    id: crypto.randomUUID(),
+    text: "",
+    type,
+    points: 1,
+    correctAnswer: null,
+    options: type === "ESSAY" ? [] :
+      Array.from({ length: 4 }, () => ({ id: crypto.randomUUID(), text: "", isCorrect: false })),
+  });
 
-  const handleDeleteQuestion = (questionId: number) => {
+  const handleDeleteQuestion = (questionId: string) => {
     setQuestions((prev) =>
       prev.filter((question) => question.id !== questionId)
     );
   };
 
-  const handleSave = () => {
-    setSaved(true);
-    alert(
-      "Perubahan berhasil disimulasikan. Data belum tersimpan ke database."
-    );
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/ujian?id=${encodeURIComponent(id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(exam),
+      });
+      const data = await res.json();
+      alert(res.ok ? "Perubahan tersimpan" : data.message);
+    } catch {
+      alert("Gagal menyimpan ujian");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const sendQuestion = async (method: "POST" | "DELETE", body: object) => {
+    const res = await fetch(`/api/ujian?id=${encodeURIComponent(id)}`, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) alert((await res.json()).message);
+    return res.ok;
+  };
+
+  const saveQuestion = async (q: Question, image?: File) => {
+    if (!(await sendQuestion("POST", q))) return false;
+
+    if (image) {
+      const form = new FormData();
+      form.append("file", image);
+      form.append("questionId", q.id);
+      const res = await fetch(`/api/ujian/gambar?id=${encodeURIComponent(id)}`, { method: "POST", body: form });
+      if (!res.ok) alert("Soal tersimpan, tapi gambar gagal diunggah");
+    }
+
+    setReload((n) => n + 1);
+    return true;
   };
 
   const tabs = [
@@ -283,10 +367,12 @@ export default function EditExamClient({ id }: EditExamClientProps) {
                   onChange={(e) => updateExam("type", e.target.value)}
                   className="w-full rounded-xl border border-[#DCE6F0] bg-white px-4 py-3 text-sm outline-none focus:border-[#2677C7]"
                 >
-                  <option value="Ulangan Harian">Ulangan Harian</option>
-                  <option value="PTS">PTS</option>
-                  <option value="PAS">PAS</option>
-                  <option value="PAT">PAT</option>
+                  <option value="UTS">UTS</option>
+                  <option value="UAS">UAS</option>
+                  <option value="DAILY">Ulangan Harian</option>
+                  {!["UTS", "UAS", "DAILY"].includes(exam.type) && (
+                    <option value={exam.type}>Lainnya</option>
+                  )}
                 </select>
               </div>
 
@@ -378,13 +464,14 @@ export default function EditExamClient({ id }: EditExamClientProps) {
                 </div>
               </div>
 
-              <button
-                onClick={handleAddQuestion}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#15395D] px-4 py-3 text-sm font-medium text-white hover:bg-[#102F4D]"
-              >
-                <Plus size={17} />
-                Tambah Soal
-              </button>
+              <div className="flex gap-2">
+                <button onClick={() => handleAddQuestion("MULTIPLE_CHOICE")} className="rounded-xl bg-[#15395D] px-4 py-3 text-sm font-medium text-white">
+                  + Tambah Soal
+                </button>
+                <button onClick={() => setAddPassage(true)} className="rounded-xl border border-[#15395D] px-4 py-3 text-sm font-medium text-[#15395D]">
+                  + Tambah Bacaan
+                </button>
+              </div>
             </div>
 
             <div className="mt-6 rounded-xl bg-[#F5F8FC] p-4">
@@ -397,31 +484,63 @@ export default function EditExamClient({ id }: EditExamClientProps) {
                 </span>
               </div>
             </div>
+            
+            {newQuestion && (
+              <div className="mt-4">
+                <QuestionCard
+                  key={newQuestion.id}
+                  startEditing
+                  number={Math.max(0, ...questions.map((q) => q.number ?? 0)) + 1}
+                  question={newQuestion}
+                  onCancel={() => setNewQuestion(null)}
+                  onDelete={() => setNewQuestion(null)}
+                  onSave={saveQuestion}
+                />
+              </div>
+            )}
+
+            {addPassage && (
+              <BacaanForm
+                examId={id}
+                onCancel={() => setAddPassage(false)}
+                onDone={() => { setAddPassage(false); setReload((n) => n + 1); }}
+              />
+            )}
 
             <div className="mt-4 space-y-3">
-              {questions.map((question, index) => (
-                <div
-                  key={question.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-[#E5EDF5] p-4"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#EAF3FC] text-sm font-bold text-[#2677C7]">
-                      {index + 1}
-                    </div>
-                    <p className="truncate text-sm font-medium">
-                      {question.text}
-                    </p>
-                  </div>
+              {questions.map((question, index) => {
+                const p = question.passage;
+                const showPassage = p && p.id !== questions[index - 1]?.passage?.id;
 
-                  <button
-                    onClick={() => handleDeleteQuestion(question.id)}
-                    aria-label="Hapus soal"
-                    className="rounded-lg p-2 text-red-500 hover:bg-red-50"
-                  >
-                    <Trash2 size={17} />
-                  </button>
-                </div>
-              ))}
+                return (
+                  <div key={question.id} className="space-y-3">
+                    {showPassage && (
+                      <div className="rounded-xl border border-[#E5EDF5] bg-[#F5F8FC] p-4">
+                        <p className="mb-2 text-xs font-bold text-[#2677C7]">Bacaan</p>
+                        <p className="whitespace-pre-line break-words text-sm leading-relaxed text-slate-600">
+                          <MathText text={p.passage_text} />
+                        </p>
+                      </div>
+                    )}
+
+                    <QuestionCard
+                      number={question.number ?? index + 1}
+                      question={question}
+                      onSave={async (q, image) => {
+                        const ok = await saveQuestion(q, image);
+                        if (ok) setNewQuestion(null);
+                        return ok;
+                      }}
+                      onDelete={async () => {
+                        if (!confirm("Hapus soal ini?")) return;
+                        if (await sendQuestion("DELETE", { id: question.id })) {
+                          handleDeleteQuestion(question.id);
+                        }
+                      }}
+                    />
+                  </div>
+                );
+              })}
             </div>
 
             <p className="mt-4 text-xs text-slate-400">
@@ -689,10 +808,11 @@ export default function EditExamClient({ id }: EditExamClientProps) {
 
           <button
             onClick={handleSave}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#15395D] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#102F4D]"
+            disabled={!ready || saving}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#15395D] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#102F4D] disabled:opacity-50"
           >
             <Save size={17} />
-            Simpan Perubahan
+            {saving ? "Menyimpan..." : "Simpan Perubahan"}
           </button>
         </div>
       </section>

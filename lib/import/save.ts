@@ -1,18 +1,220 @@
-﻿import "server-only";
-import { createAdminClient } from "@/lib/supabase/admin";
-import type { HasilSimpan, ParserFile, PratinjauFile, ItemPeriksa } from "./types";
+﻿
+import "server-only";
+
+import { getPool } from "@/lib/db";
+import type { PoolConnection } from "mysql2/promise";
+import { randomUUID } from "crypto";
+import path from "path";
+import fs from "fs/promises";
+
+import type {
+  HasilSimpan,
+  ParserFile,
+  PratinjauFile,
+  ItemPeriksa,
+} from "./types";
+
 import { isUuid, mimeDari } from "./util";
+import type { PilihanIdentitas } from "@/app/import/periksa-soal";
 
-const BUCKET_GAMBAR = "question-images";
+const STORAGE_DIR = path.join(
+  process.cwd(),
+  "private_uploads",
+  "question-images"
+);
 
-const JENIS_UJIAN = new Set([
-  "DAILY",
-  "PTS",
-  "PAS",
-  "OTHER",
-]);
+type Baris = Record<string, any>;
 
-export function keRingkasan(f: ParserFile): PratinjauFile {
+/**
+ * Daftar kolom yang diizinkan untuk setiap tabel.
+ * Mencegah nama kolom dari objek parser digunakan langsung dalam SQL.
+ */
+const KOLOM_DB = {
+  exams: [
+    "id",
+    "title",
+    "description",
+    "exam_type",
+    "start_at",
+    "end_at",
+    "duration_minutes",
+    "status",
+    "created_by",
+    "created_at",
+    "updated_at",
+    "subject_id",
+    "class_id",
+    "teacher_id",
+  ],
+
+  import_batches: [
+    "id",
+    "exam_id",
+    "uploaded_by",
+    "file_name",
+    "file_type",
+    "storage_path",
+    "status",
+    "total_questions",
+    "success_count",
+    "failed_count",
+    "error_message",
+    "created_at",
+    "updated_at",
+  ],
+
+  question_passages: [
+    "id",
+    "exam_id",
+    "passage_text",
+    "passage_number",
+    "start_question_number",
+    "end_question_number",
+    "created_at",
+  ],
+
+  questions: [
+    "id",
+    "exam_id",
+    "import_batch_id",
+    "question_number",
+    "question_type",
+    "question_text",
+    "correct_answer",
+    "points",
+    "passage_id",
+    "created_at",
+    "updated_at",
+  ],
+
+  question_options: [
+    "id",
+    "question_id",
+    "option_label",
+    "option_text",
+    "created_at",
+    "updated_at",
+  ],
+
+  question_files: [
+    "id",
+    "question_id",
+    "file_type",
+    "file_name",
+    "storage_path",
+    "created_at",
+    "updated_at",
+  ],
+
+  passage_files: [
+    "id",
+    "passage_id",
+    "file_type",
+    "file_name",
+    "storage_path",
+    "created_at",
+    "updated_at",
+  ],
+} as const;
+
+type NamaTabel = keyof typeof KOLOM_DB;
+
+/**
+ * Menyimpan sekumpulan baris ke tabel MySQL.
+ */
+async function insertRows(
+  connection: PoolConnection,
+  table: NamaTabel,
+  rows: Baris[]
+): Promise<void> {
+  const allowedColumns = KOLOM_DB[table] as readonly string[];
+
+  for (const row of rows) {
+    const columns = allowedColumns.filter(
+      (column) => row[column] !== undefined
+    );
+
+    if (columns.length === 0) continue;
+
+    const columnNames = columns
+      .map((column) => `\`${column}\``)
+      .join(", ");
+
+    const placeholders = columns
+      .map(() => "?")
+      .join(", ");
+
+    const values = columns.map((column) => row[column]);
+
+    await connection.execute(
+      `INSERT INTO \`${table}\` (${columnNames}) VALUES (${placeholders})`,
+      values
+    );
+  }
+}
+
+/**
+ * Menyimpan gambar ke private_uploads.
+ * Nama file dibuat unik agar tidak saling menimpa.
+ */
+async function simpanGambarLokal(
+  examId: string,
+  fileName: string,
+  base64: string
+): Promise<{
+  storagePath: string;
+  absolutePath: string;
+}> {
+  const baseName = path.basename(fileName);
+
+  if (!baseName || baseName === "." || baseName === "..") {
+    throw new Error("Nama file gambar tidak valid.");
+  }
+
+  const folder = path.join(STORAGE_DIR, examId);
+
+  await fs.mkdir(folder, {
+    recursive: true,
+  });
+
+  const namaUnik = `${randomUUID()}-${baseName}`;
+
+  const absolutePath = path.join(folder, namaUnik);
+
+  await fs.writeFile(
+    absolutePath,
+    Buffer.from(base64, "base64")
+  );
+
+  return {
+    storagePath: `question-images/${examId}/${namaUnik}`,
+    absolutePath,
+  };
+}
+
+/**
+ * Menghapus file gambar yang sudah terlanjur disimpan
+ * ketika transaksi database gagal.
+ */
+async function hapusGambarLokal(
+  paths: string[]
+): Promise<void> {
+  for (const filePath of paths) {
+    try {
+      await fs.unlink(filePath);
+    } catch (error) {
+      console.error(
+        "Gagal membersihkan gambar sementara:",
+        filePath,
+        error
+      );
+    }
+  }
+}
+
+export function keRingkasan(
+  f: ParserFile
+): PratinjauFile {
   return {
     file: f.file,
     level: f.level,
@@ -21,21 +223,36 @@ export function keRingkasan(f: ParserFile): PratinjauFile {
     kelas: f.meta?.kelas?.nilai ?? null,
     jenis: f.meta?.jenis?.nilai ?? null,
     guru: f.meta?.guru?.nilai ?? null,
-    catatan: [...(f.errors ?? []), ...(f.warnings ?? [])],
+    catatan: [
+      ...(f.errors ?? []),
+      ...(f.warnings ?? []),
+    ],
     ringkasan: f.ringkasan,
     butir: keButir(f),
   };
 }
 
-function tambahCatatan(exam: Record<string, any>, catatan: string) {
-  exam.description = [exam.description, catatan].filter(Boolean).join(" ");
+function tambahCatatan(
+  exam: Record<string, any>,
+  catatan: string
+): void {
+  exam.description = [
+    exam.description,
+    catatan,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
+/**
+ * Menyimpan satu hasil import ke MySQL.
+ */
 export async function simpanSatu(
   f: ParserFile,
   uploaderId: string,
   role: "POKJA" | "GURU",
-  guruMap: Record<string, string>
+  guruMap: Record<string, string>,
+  identitas?: PilihanIdentitas
 ): Promise<HasilSimpan> {
   if (!f.rows || f.jumlah_soal === 0) {
     return {
@@ -62,22 +279,48 @@ export async function simpanSatu(
     };
   }
 
-  // Bacaan: question_passages harus array (boleh kosong), passage_files opsional.
   const passages = rows.question_passages ?? [];
   const passageFiles = rows.passage_files ?? [];
 
-  if (!Array.isArray(passages) || !Array.isArray(passageFiles)) {
+  // Validasi identitas dari pilihan pengguna.
+  if (
+    !identitas?.subject_id ||
+    !identitas?.class_id ||
+    !identitas?.exam_type
+  ) {
     return {
       file: f.file,
       status: "DITOLAK",
-      alasan: "Struktur bacaan hasil parser tidak valid.",
+      alasan: "Mata pelajaran, kelas, dan jenis ujian wajib dipilih.",
     };
   }
 
-  // Tolak jika ada error validasi bacaan (rentang salah, nomor soal tidak ditemukan,
-  // rentang tumpang tindih, isi bacaan kosong). Error lain (mis. kunci kosong)
-  // tetap mengikuti alur lama. Untuk menolak SEMUA error, ganti filter menjadi f.errors.
-  const errorBacaan = (f.errors ?? []).filter((e) => e.startsWith("Bacaan"));
+  const jenisUjianValid = new Set([
+    "UTS",
+    "UAS",
+    "DAILY",
+    "OTHER",
+  ]);
+
+  if (!jenisUjianValid.has(identitas.exam_type)) {
+    return {
+      file: f.file,
+      status: "DITOLAK",
+      alasan: "Jenis ujian tidak valid.",
+    };
+  }
+
+  // Terapkan identitas pilihan pengguna.
+  exam.subject_id = identitas.subject_id;
+  exam.class_id = identitas.class_id;
+  exam.teacher_id = identitas.teacher_id || null;
+  exam.exam_type = identitas.exam_type;
+
+  // Validasi bacaan.
+  const errorBacaan = (f.errors ?? []).filter(
+    (e) => e.startsWith("Bacaan")
+  );
+
   if (errorBacaan.length > 0) {
     return {
       file: f.file,
@@ -86,13 +329,21 @@ export async function simpanSatu(
     };
   }
 
-  // Setiap passage_id pada soal harus punya pasangan di question_passages,
-  // dan setiap passage_id pada passage_files juga.
-  const passageIds = new Set(passages.map((p) => p.id));
-  const soalYatim = rows.questions.some(
-    (q) => q.passage_id && !passageIds.has(q.passage_id)
+  // Validasi relasi bacaan.
+  const passageIds = new Set(
+    passages.map((p: Baris) => p.id)
   );
-  const berkasYatim = passageFiles.some((b) => !passageIds.has(b.passage_id));
+
+  const soalYatim = rows.questions.some(
+    (q: Baris) =>
+      q.passage_id &&
+      !passageIds.has(q.passage_id)
+  );
+
+  const berkasYatim = passageFiles.some(
+    (b: Baris) =>
+      !passageIds.has(b.passage_id)
+  );
 
   if (soalYatim || berkasYatim) {
     return {
@@ -102,155 +353,259 @@ export async function simpanSatu(
     };
   }
 
-  if (!JENIS_UJIAN.has(String(exam.exam_type))) {
+  // Validasi jenis ujian.
+
+  // Validasi hak akses berdasarkan role.
+  if (role === "GURU" && exam.exam_type !== "DAILY") {
     return {
       file: f.file,
       status: "DITOLAK",
-      alasan: "Jenis ujian tidak valid atau belum terdeteksi.",
+      alasan: "Guru hanya dapat mengimpor ujian DAILY/kuis.",
     };
   }
 
-  if (role === "GURU") {
-    if (exam.exam_type !== "DAILY") {
-      return {
-        file: f.file,
-        status: "DITOLAK",
-        alasan: "Guru hanya dapat mengimpor ujian DAILY/kuis.",
-      };
-    }
+  exam.created_by = uploaderId;
 
-    // Pemilik ujian guru selalu akun yang sedang login.
-    exam.created_by = uploaderId;
-  } else if (
-    !isUuid(exam.created_by) ||
-    !Object.values(guruMap).includes(exam.created_by)
-  ) {
-    // POKJA belum memilih guru yang valid.
-    exam.created_by = uploaderId;
-    tambahCatatan(exam, "[PEMILIK BELUM DIPILIH]");
-  }
-
-  // Identitas pengunggah selalu berasal dari session yang terverifikasi.
+  // Identitas uploader berasal dari session terverifikasi.
   rows.import_batches[0].uploaded_by = uploaderId;
   rows.import_batches[0].storage_path = null;
 
-  const admin = createAdminClient();
+  const pool = getPool();
+
   const uploadedPaths: string[] = [];
 
+  let connection: PoolConnection | null = null;
+  let transactionStarted = false;
+
   try {
-    // Gambar soal dan gambar bacaan diupload dengan cara yang sama.
-    // Objek di dalam `rows` diubah langsung, sehingga storage_path ikut ter-update.
-    const semuaGambar = [...rows.question_files, ...passageFiles];
+    connection = await pool.getConnection();
+
+    // Simpan gambar lokal terlebih dahulu.
+    const semuaGambar = [
+      ...rows.question_files,
+      ...passageFiles,
+    ];
 
     for (const berkas of semuaGambar) {
-      const fileName = String(berkas.file_name ?? "");
-      const baseName = fileName.split(/[\\/]/).pop() ?? "";
+      const fileName = String(
+        berkas.file_name ?? ""
+      );
 
-      if (!baseName || baseName === "." || baseName === "..") {
-        throw new Error("Nama file gambar tidak valid.");
+      const baseName = path.basename(fileName);
+
+      if (
+        !baseName ||
+        baseName === "." ||
+        baseName === ".."
+      ) {
+        throw new Error(
+          "Nama file gambar tidak valid."
+        );
       }
 
       const base64 = f.images?.[fileName];
 
       if (!base64) {
-        throw new Error(`Gambar ${baseName} tidak ditemukan pada hasil parser.`);
+        throw new Error(
+          `Gambar ${baseName} tidak ditemukan pada hasil parser.`
+        );
       }
 
-      const path = `${exam.id}/${baseName}`;
+      const hasil = await simpanGambarLokal(
+        exam.id,
+        fileName,
+        base64
+      );
 
-      const { error } = await admin.storage
-        .from(BUCKET_GAMBAR)
-        .upload(path, Buffer.from(base64, "base64"), {
-          contentType: mimeDari(baseName),
-          upsert: false,
-        });
+      uploadedPaths.push(hasil.absolutePath);
 
-      if (error) throw new Error(`Upload gambar gagal: ${error.message}`);
-
-      uploadedPaths.push(path);
-      berkas.storage_path = `${BUCKET_GAMBAR}/${path}`;
+      berkas.storage_path = hasil.storagePath;
     }
 
-    const { data, error } = await admin.rpc("import_exam_bundle", {
-      p: rows,
-    });
+    // Mulai transaksi MySQL.
+    await connection.beginTransaction();
+    transactionStarted = true;
 
-    if (error) throw new Error(`Penyimpanan database gagal: ${error.message}`);
+    // 1. Data ujian.
+    await insertRows(
+      connection,
+      "exams",
+      rows.exams
+    );
+
+    // 2. Data batch import.
+    await insertRows(
+      connection,
+      "import_batches",
+      rows.import_batches
+    );
+
+    // 3. Data bacaan.
+    if (passages.length > 0) {
+      await insertRows(
+        connection,
+        "question_passages",
+        passages
+      );
+    }
+
+    // 4. Data soal.
+    await insertRows(
+      connection,
+      "questions",
+      rows.questions
+    );
+
+    // 5. Opsi jawaban.
+    if (rows.question_options.length > 0) {
+      await insertRows(
+        connection,
+        "question_options",
+        rows.question_options
+      );
+    }
+
+    // 6. Gambar soal.
+    if (rows.question_files.length > 0) {
+      await insertRows(
+        connection,
+        "question_files",
+        rows.question_files
+      );
+    }
+
+    // 7. Gambar bacaan.
+    if (passageFiles.length > 0) {
+      await insertRows(
+        connection,
+        "passage_files",
+        passageFiles
+      );
+    }
+
+    await connection.commit();
+    transactionStarted = false;
 
     return {
       file: f.file,
       status: "TERSIMPAN",
-      exam_id: data?.exam_id ?? exam.id,
-      jumlah_soal: data?.questions ?? f.jumlah_soal,
+      exam_id: exam.id,
+      jumlah_soal: rows.questions.length,
     };
   } catch (error) {
-    if (uploadedPaths.length > 0) {
-      const { error: cleanupError } = await admin.storage
-        .from(BUCKET_GAMBAR)
-        .remove(uploadedPaths);
-
-      if (cleanupError) {
-        console.error("Gagal membersihkan gambar sementara:", cleanupError);
+    if (connection && transactionStarted) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error(
+          "Gagal melakukan rollback:",
+          rollbackError
+        );
       }
     }
+
+    await hapusGambarLokal(uploadedPaths);
+
+    console.error(
+      "Gagal menyimpan hasil import:",
+      error
+    );
 
     return {
       file: f.file,
       status: "DITOLAK",
-      alasan: error instanceof Error ? error.message : "Terjadi kesalahan.",
+      alasan:
+        error instanceof Error
+          ? error.message
+          : "Terjadi kesalahan.",
     };
+  } finally {
+    connection?.release();
   }
 }
 
-type Baris = Record<string, any>;
+const MAKS_GAMBAR_B64 = 400_000;
 
-const MAKS_GAMBAR_B64 = 400_000; // gambar lebih besar dari ini tidak ikut dikirim
-
-// Butir pemeriksaan disusun dari hasil parser (f.soal dan f.bacaan), bukan dari f.rows:
-// rows hanya dibuat saat simpan, jadi pada pratinjau butir akan kosong; dan nama kolom DB
-// tidak perlu ditebak. Jenis soal (PG / PGK / ESAI) dan kunci sudah jelas dari parser.
-export function keButir(f: ParserFile): ItemPeriksa[] {
-  const soal = [...((f.soal ?? []) as Baris[])].sort(
-    (a, b) => Number(a.no ?? 0) - Number(b.no ?? 0)
+// Menyusun butir pemeriksaan dari hasil parser.
+export function keButir(
+  f: ParserFile
+): ItemPeriksa[] {
+  const soal = [
+    ...((f.soal ?? []) as Baris[]),
+  ].sort(
+    (a, b) =>
+      Number(a.no ?? 0) -
+      Number(b.no ?? 0)
   );
+
   const bacaan = (f.bacaan ?? []) as Baris[];
+
   if (soal.length === 0) return [];
 
-  const pesan = [...(f.errors ?? []), ...(f.warnings ?? [])];
+  const pesan = [
+    ...(f.errors ?? []),
+    ...(f.warnings ?? []),
+  ];
 
   const gambar = (nama: unknown): string[] =>
     (Array.isArray(nama) ? nama : [])
       .map((n) => {
         const fileName = String(n ?? "");
+
         const b64 = f.images?.[fileName];
-        if (!b64 || b64.length > MAKS_GAMBAR_B64) return null;
-        const base = fileName.split(/[\\/]/).pop() ?? fileName;
+
+        if (
+          !b64 ||
+          b64.length > MAKS_GAMBAR_B64
+        ) {
+          return null;
+        }
+
+        const base =
+          fileName.split(/[\\/]/).pop() ??
+          fileName;
+
         return `data:${mimeDari(base)};base64,${b64}`;
       })
       .filter((x): x is string => !!x);
 
-  // Label sama dengan yang dipakai pesan validasi parser, mis. "Bacaan 1-5".
-  const labelBacaan = (b: Baris) => `Bacaan ${b.rentang_mentah || `${b.mulai}-${b.akhir}`}`;
+  const labelBacaan = (b: Baris) =>
+    `Bacaan ${
+      b.rentang_mentah ||
+      `${b.mulai}-${b.akhir}`
+    }`;
 
   const hasil: ItemPeriksa[] = [];
+
   const sudahTampil = new Set<string>();
 
   soal.forEach((s, i) => {
     const no = Number(s.no ?? i + 1);
-    const b = s.bacaan_id ? bacaan.find((x) => x.id === s.bacaan_id) : undefined;
 
-    // Bacaan muncul sekali, tepat sebelum soal pertama dalam rentangnya.
+    const b = s.bacaan_id
+      ? bacaan.find(
+          (x) => x.id === s.bacaan_id
+        )
+      : undefined;
+
+    // Bacaan ditampilkan sekali sebelum soal pertama.
     if (b && !sudahTampil.has(b.id)) {
       sudahTampil.add(b.id);
+
       const label = labelBacaan(b);
+
       hasil.push({
         id: `b-${b.id}`,
         tipe: "bacaan",
         teks: String(b.teks ?? ""),
         gambar: gambar(b.gambar),
-        rumus: b.rumus?.length ? b.rumus : undefined,
+        rumus: b.rumus?.length
+          ? b.rumus
+          : undefined,
         no_mulai: Number(b.mulai ?? no),
-        jumlah_soal: soal.filter((x) => x.bacaan_id === b.id).length,
+        jumlah_soal: soal.filter(
+          (x) => x.bacaan_id === b.id
+        ).length,
         peringatan: pesan.filter(
           (m) =>
             m.includes(`${label}:`) ||
@@ -260,28 +615,52 @@ export function keButir(f: ParserFile): ItemPeriksa[] {
       });
     }
 
-    const jenisMentah = String(s.jenis ?? "PG").toUpperCase();
-    const jenis: "PG" | "PGK" | "ESAI" | "LAIN" =
-      jenisMentah === "PG" || jenisMentah === "PGK" || jenisMentah === "ESAI"
+    const jenisMentah = String(
+      s.jenis ?? "PG"
+    ).toUpperCase();
+
+    const jenis:
+      | "PG"
+      | "PGK"
+      | "ESAI"
+      | "LAIN" =
+      jenisMentah === "PG" ||
+      jenisMentah === "PGK" ||
+      jenisMentah === "ESAI"
         ? jenisMentah
         : "LAIN";
 
-    // Kunci: "B" untuk PG, "A,C" untuk PGK. Opsi yang termasuk kunci ditandai benar.
-    const kunciHuruf = String(s.kunci ?? "")
+    const kunciHuruf = String(
+      s.kunci ?? ""
+    )
       .split(",")
       .map((k) => k.trim().toUpperCase())
       .filter(Boolean);
 
-    const opsi = Object.entries((s.opsi ?? {}) as Record<string, unknown>)
+    const opsi = Object.entries(
+      (s.opsi ?? {}) as Record<
+        string,
+        unknown
+      >
+    )
       .map(([label, teks]) => ({
         label,
         teks: String(teks ?? ""),
-        benar: jenis !== "ESAI" && kunciHuruf.includes(label.toUpperCase()),
+        benar:
+          jenis !== "ESAI" &&
+          kunciHuruf.includes(
+            label.toUpperCase()
+          ),
       }))
-      .sort((x, y) => x.label.localeCompare(y.label));
+      .sort(
+        (x, y) =>
+          x.label.localeCompare(y.label)
+      );
 
-    // Pesan untuk soal ini, mis. "No 4: kunci 'E' tidak ada di opsi" (tidak menyamai "No 41").
-    const polaNo = new RegExp(`^(?:Soal|No)\\s+${no}(?!\\d)`, "i");
+    const polaNo = new RegExp(
+      `^(?:Soal|No)\\s+${no}(?!\\d)`,
+      "i"
+    );
 
     hasil.push({
       id: `s-${no}-${i}`,
@@ -290,11 +669,19 @@ export function keButir(f: ParserFile): ItemPeriksa[] {
       jenis,
       teks: String(s.soal ?? ""),
       gambar: gambar(s.gambar),
-      rumus: s.rumus?.length ? s.rumus : undefined,
-      opsi: opsi.length ? opsi : undefined,
+      rumus: s.rumus?.length
+        ? s.rumus
+        : undefined,
+      opsi: opsi.length
+        ? opsi
+        : undefined,
       kunci: s.kunci ?? undefined,
-      bacaan_no: b ? Number(b.mulai) : undefined,
-      peringatan: pesan.filter((m) => polaNo.test(m)),
+      bacaan_no: b
+        ? Number(b.mulai)
+        : undefined,
+      peringatan: pesan.filter(
+        (m) => polaNo.test(m)
+      ),
     });
   });
 
