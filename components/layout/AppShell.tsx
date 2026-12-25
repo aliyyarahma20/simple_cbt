@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { X } from "lucide-react";
 
@@ -20,6 +20,8 @@ import {
 export default function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
 
   const {
     user,
@@ -44,7 +46,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   // Shell selalu dirender (termasuk children) walau auth belum selesai;
   // layar loading/error ditampilkan sebagai overlay di atasnya.
-  const userName = user?.full_name ?? "";
+  const userName = mounted ? user?.full_name ?? "" : "";
 
   const { config, params } = useMemo(
     () => getPageConfig(pathname),
@@ -98,21 +100,21 @@ export default function AppShell({ children }: { children: ReactNode }) {
     <div className="min-h-screen bg-[#F5F8FC] text-[#15395D]">
 
       {/* STATUS AUTENTIKASI (menutupi shell sampai sesi valid) */}
-      {status === "loading" && (
-        <div className="fixed inset-0 z-[200]">
-          <AuthLoadingScreen />
-        </div>
-      )}
+      {(!mounted || status === "loading") && (
+      <div className="fixed inset-0 z-[200]">
+        <AuthLoadingScreen />
+      </div>
+    )}
 
-      {(status === "error" || (status === "authenticated" && !user)) && (
-        <div className="fixed inset-0 z-[200]">
-          <AuthErrorScreen
-            message={error}
-            onRetry={refresh}
-            onBackToLogin={() => router.replace("/")}
-          />
-        </div>
-      )}
+    {mounted && (status === "error" || (status === "authenticated" && !user)) && (
+      <div className="fixed inset-0 z-[200]">
+        <AuthErrorScreen
+          message={error}
+          onRetry={refresh}
+          onBackToLogin={() => router.replace("/")}
+        />
+      </div>
+    )}
 
       <div className="min-h-screen flex">
 
@@ -124,7 +126,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           onLogout={logout}
           isLoggingOut={isLoggingOut}
           userName={userName}
-          userRole={roleLabel}
+          userRole={mounted ? roleLabel : ""} 
         />
 
         {/* MAIN CONTENT */}
@@ -136,7 +138,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
             subtitle={config.subtitle}
             onNotificationClick={toggleNotifications}
             userName={userName}
-            userRole={roleLabelWithSchool}
+            userRole={mounted ? roleLabelWithSchool : ""}
           />
 
           {/* HEADER MOBILE */}
@@ -144,7 +146,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
             <MobileHeader
               variant="home"
               userName={userName}
-              roleLabel={roleLabelWithSchool}
+              roleLabel={mounted ? roleLabelWithSchool : ""} 
               onNotificationClick={toggleNotifications}
             />
           ) : (

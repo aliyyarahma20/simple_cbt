@@ -1,7 +1,8 @@
 ﻿
 import "server-only";
 
-import { createClient } from "@/lib/supabase/server";
+import { cookies } from "next/headers";
+import { verifyToken } from "@/lib/jwt";
 import { getPool } from "@/lib/db";
 import { RowDataPacket } from "mysql2";
 
@@ -30,25 +31,24 @@ interface GuruRow extends RowDataPacket {
 }
 
 export async function getImportUser(): Promise<ImportUser | null> {
-  // 1. Validasi session Supabase Auth
-  const supabase = await createClient();
+  // 1. Baca JWT dari cookie
+  const token = (await cookies()).get("auth_token")?.value;
+  if (!token) return null;
 
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-
-  if (authError || !user) return null;
+  let decoded: ReturnType<typeof verifyToken>;
+  try {
+    decoded = verifyToken(token);
+  } catch {
+    return null;
+  }
 
   // 2. Ambil profil dari MySQL
-  const pool = getPool();
-
-  const [rows] = await pool.execute<UserRow[]>(
+  const [rows] = await getPool().execute<UserRow[]>(
     `SELECT id, full_name, email, role, is_active
      FROM users
      WHERE id = ?
      LIMIT 1`,
-    [user.id]
+    [decoded.sub]
   );
 
   const profile = rows[0];
@@ -56,13 +56,13 @@ export async function getImportUser(): Promise<ImportUser | null> {
   // 3. Validasi profil dan hak akses
   if (
     !profile ||
-    !Boolean(profile.is_active) ||
+    !profile.is_active ||
+    profile.role !== decoded.role ||
     (profile.role !== "POKJA" && profile.role !== "GURU")
   ) {
     return null;
   }
 
-  // 4. Return data user
   return {
     id: String(profile.id),
     nama: profile.full_name,
