@@ -2,6 +2,8 @@
 
 import { useRef, useState } from "react";
 import type { HasilSimpan, PratinjauFile } from "@/lib/import/types";
+import { isiOtomatis } from "@/lib/import/cocokan";
+
 import PeriksaSoal, {
   type IdentitasPerFile,
   type ItemPeriksa,
@@ -277,22 +279,24 @@ export default function ImportPage() {
   }
 
   function handleIdentitasChange(
-  fileIndex: number,
-  field: keyof PilihanIdentitas,
-  value: string
-) {
-  setIdentitasValues((prev) => ({
-    ...prev,
-    [fileIndex]: {
-      subject_id: "",
-      class_id: "",
-      exam_type: "",
-      teacher_id: "",
-      ...prev[fileIndex],
-      [field]: value,
-    } as PilihanIdentitas,
-  }));
-}
+    fileIndex: number,
+    field: keyof PilihanIdentitas,
+    value: string
+  ) {
+    setIdentitasValues((prev) => {
+      const lama: PilihanIdentitas = prev[fileIndex] ?? {
+        subject_id: "",
+        class_id: "",
+        exam_type: "",
+        teacher_id: "",
+      };
+
+      return {
+        ...prev,
+        [fileIndex]: { ...lama, [field]: value } as PilihanIdentitas,
+      };
+    });
+  }
 
   const punyaButir = (f: PratinjauLengkap) => (f.butir?.length ?? 0) > 0;
 
@@ -345,15 +349,11 @@ export default function ImportPage() {
       if (dryRun) {
         const res = data as PreviewResponse;
 
+        const opsi = res.identitas ?? { subjects: [], classes: [], teachers: [] };
+
         setPreview(res);
-        setIdentitasOptions(
-          res.identitas ?? {
-            subjects: [],
-            classes: [],
-            teachers: [],
-          }
-        );
-        setIdentitasValues({});
+        setIdentitasOptions(opsi);
+        setIdentitasValues(isiOtomatis(res.files, opsi, {}));
         setMarks({});
 
         // Satu file: langsung masuk ke pemeriksaan soal.

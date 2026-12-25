@@ -1,11 +1,11 @@
 
 import type { NextRequest } from "next/server";
-import type { PoolClient } from "pg";
+import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { NextResponse } from "next/server";
-import { withUserTransaction } from "./db-transaction";
+import { withTransaction } from "./db-transaction";
 import { verifyToken, type AppRole } from "./jwt";
 
-export interface AuthenticatedUser {
+export interface AuthenticatedUser extends RowDataPacket {
   id: string;
   full_name: string;
   email: string;
@@ -19,7 +19,7 @@ type AuthResult<T> =
 export async function withAuthenticatedUser<T>(
   request: NextRequest,
   callback: (
-    client: PoolClient,
+    client: PoolConnection,
     user: AuthenticatedUser
   ) => Promise<T>
 ): Promise<AuthResult<T>> {
@@ -41,7 +41,7 @@ export async function withAuthenticatedUser<T>(
     return {
       success: false,
       response: NextResponse.json(
-        { success: false, message: "Token autentikasi tidak valid." },
+        { success: false, message: "Token tidak valid." },
         { status: 401 }
       ),
     };
@@ -62,30 +62,27 @@ export async function withAuthenticatedUser<T>(
   }
 
   try {
-    const data = await withUserTransaction(
-      decoded.sub,
-      async (client) => {
-        const result = await client.query<AuthenticatedUser>(
-          `SELECT id, full_name, email, role
-           FROM public.users
-           WHERE id = $1 AND is_active = TRUE
-           LIMIT 1`,
-          [decoded.sub]
-        );
+    const data = await withTransaction(async (client) => {
+      const [rows] = await client.query<RowDataPacket[]>(
+        `SELECT id, full_name, email, role
+         FROM users
+         WHERE id = ? AND is_active = TRUE
+         LIMIT 1`,
+        [decoded.sub]
+      );
 
-        if (result.rows.length === 0) {
-          throw new Error("ACCOUNT_INACTIVE_OR_NOT_FOUND");
-        }
+      const user = rows[0] as AuthenticatedUser | undefined;
 
-        const user = result.rows[0];
-
-        if (user.role !== decoded.role) {
-          throw new Error("TOKEN_ROLE_MISMATCH");
-        }
-
-        return callback(client, user);
+      if (!user) {
+        throw new Error("ACCOUNT_INACTIVE_OR_NOT_FOUND");
       }
-    );
+
+      if (user.role !== decoded.role) {
+        throw new Error("TOKEN_ROLE_MISMATCH");
+      }
+
+      return callback(client, user);
+    });
 
     return { success: true, data };
   } catch (error) {

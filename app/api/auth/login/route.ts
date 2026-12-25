@@ -1,6 +1,8 @@
+
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { writeAuditLog } from "@/lib/audit-log";
 
 const loginSchema = z.object({
   email: z.string().trim().email("Format email tidak valid."),
@@ -10,7 +12,6 @@ const loginSchema = z.object({
 export async function POST(request: Request) {
   try {
     const body: unknown = await request.json();
-
     const validation = loginSchema.safeParse(body);
 
     if (!validation.success) {
@@ -25,7 +26,6 @@ export async function POST(request: Request) {
     }
 
     const { email, password } = validation.data;
-
     const supabase = await createClient();
 
     // Login melalui Supabase Auth
@@ -35,7 +35,19 @@ export async function POST(request: Request) {
         password,
       });
 
+    // 1. Kredensial tidak valid
     if (authError || !authData.user) {
+      await writeAuditLog({
+        action: "LOGIN",
+        status: "FAILED",
+        description: "Percobaan login gagal: kredensial tidak valid.",
+        newValues: {
+          email,
+          reason: "INVALID_CREDENTIALS",
+        },
+        request,
+      });
+
       return NextResponse.json(
         {
           success: false,
@@ -45,15 +57,27 @@ export async function POST(request: Request) {
       );
     }
 
-    // Ambil profil aplikasi dari public.users
+    // Ambil profil aplikasi
     const { data: profile, error: profileError } = await supabase
       .from("users")
       .select("id, full_name, email, role, is_active")
       .eq("id", authData.user.id)
       .single();
 
+    // 2. Profil tidak ditemukan
     if (profileError || !profile) {
-      // User Auth ada, tetapi belum mempunyai profil aplikasi.
+      await writeAuditLog({
+        actorId: authData.user.id,
+        action: "LOGIN",
+        status: "FAILED",
+        description: "Login ditolak: profil pengguna belum terdaftar.",
+        newValues: {
+          email,
+          reason: "PROFILE_NOT_FOUND",
+        },
+        request,
+      });
+
       await supabase.auth.signOut();
 
       return NextResponse.json(
@@ -65,7 +89,21 @@ export async function POST(request: Request) {
       );
     }
 
+    // 3. Akun tidak aktif
     if (!profile.is_active) {
+      await writeAuditLog({
+        actorId: profile.id,
+        actorRole: profile.role,
+        action: "LOGIN",
+        status: "FAILED",
+        description: "Login ditolak: akun tidak aktif.",
+        newValues: {
+          email: profile.email,
+          reason: "ACCOUNT_INACTIVE",
+        },
+        request,
+      });
+
       await supabase.auth.signOut();
 
       return NextResponse.json(
@@ -77,7 +115,21 @@ export async function POST(request: Request) {
       );
     }
 
+    // 4. Role tidak valid
     if (profile.role !== "POKJA" && profile.role !== "GURU") {
+      await writeAuditLog({
+        actorId: profile.id,
+        actorRole: profile.role,
+        action: "LOGIN",
+        status: "FAILED",
+        description: "Login ditolak: role pengguna tidak valid.",
+        newValues: {
+          email: profile.email,
+          reason: "INVALID_ROLE",
+        },
+        request,
+      });
+
       await supabase.auth.signOut();
 
       return NextResponse.json(
@@ -88,6 +140,19 @@ export async function POST(request: Request) {
         { status: 403 }
       );
     }
+
+    // 5. Login berhasil
+    await writeAuditLog({
+      actorId: profile.id,
+      actorRole: profile.role,
+      action: "LOGIN",
+      status: "SUCCESS",
+      description: "Pengguna berhasil login.",
+      newValues: {
+        email: profile.email,
+      },
+      request,
+    });
 
     return NextResponse.json({
       success: true,
@@ -101,6 +166,7 @@ export async function POST(request: Request) {
         },
       },
     });
+
   } catch (error) {
     console.error("Login error:", error);
 
