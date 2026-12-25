@@ -1,14 +1,15 @@
-
 "use client";
 
+import { usePathname, useRouter } from "next/navigation";
 import {
   ShieldCheck,
   Home,
   ClipboardList,
   Files,
   UserRound,
-  FilePenLine,
-  Upload,
+  BookOpen,
+  School,
+  Users,
   ChartNoAxesCombined,
   SlidersHorizontal,
   LogOut,
@@ -25,35 +26,60 @@ type SidebarProps = {
   userRole: string;
 };
 
-const navigation: { label: string; icon: LucideIcon }[] = [
-  { label: "Beranda", icon: Home },
-  { label: "Ujian", icon: ClipboardList },
-  { label: "Soal", icon: Files },
-  { label: "Profil", icon: UserRound },
-];
+type MenuItem = { label: string; icon: LucideIcon };
+type MenuGroup = { title?: string; adminOnly?: boolean; items: MenuItem[] };
 
-const quickActions: { label: string; icon: LucideIcon }[] = [
-  { label: "Kelola Soal", icon: FilePenLine },
-  { label: "Impor Massal", icon: Upload },
-  { label: "Hasil Ujian", icon: ChartNoAxesCombined },
-  { label: "Pengaturan", icon: SlidersHorizontal },
+// Menu yang belum ada di sini tetap ditangani onNavigate (AppShell)
+const routes: Record<string, string> = {
+  Beranda: "/dashboard",
+  Ujian: "/ujian",
+  "Bank Soal": "/bank-soal",
+  "Mata Pelajaran": "/data-master?tab=mapel",
+  "Kelas & Jurusan": "/data-master?tab=kelas",
+  Guru: "/data-master?tab=guru",
+};
+
+const menuGroups: MenuGroup[] = [
+  { items: [{ label: "Beranda", icon: Home }] },
+  {
+    title: "Ujian",
+    items: [
+      { label: "Ujian", icon: ClipboardList },
+      { label: "Bank Soal", icon: Files },
+      { label: "Hasil Ujian", icon: ChartNoAxesCombined },
+    ],
+  },
+  {
+    title: "Data Master",
+    adminOnly: true,
+    items: [
+      { label: "Mata Pelajaran", icon: BookOpen },
+      { label: "Kelas & Jurusan", icon: School },
+      { label: "Guru", icon: Users },
+    ],
+  },
+  {
+    title: "Akun",
+    items: [
+      // "Profil" bisa dihapus setelah menu profil di Topbar tersedia
+      { label: "Profil", icon: UserRound },
+      { label: "Pengaturan", icon: SlidersHorizontal },
+    ],
+  },
 ];
 
 export default function Sidebar({
   activePage,
   onNavigate,
-  onAction,
   onLogout,
   isLoggingOut = false,
-  userName,
   userRole,
 }: SidebarProps) {
-  const initials = userName
-    .split(" ")
-    .map((word) => word[0])
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
+  const router = useRouter();
+  const pathname = usePathname();
+
+  // Hanya menyembunyikan menu. Hak akses tetap harus dijaga di server / RLS Supabase.
+  const isAdmin = userRole.toUpperCase().includes("POKJA");
 
   return (
     <aside className="hidden lg:flex w-[250px] shrink-0 bg-white border-r border-slate-100 flex-col fixed inset-y-0 left-0 z-30">
@@ -67,84 +93,60 @@ export default function Sidebar({
       </div>
 
       {/* NAVIGATION */}
-      <div className="px-5 py-8 flex-1 overflow-y-auto">
+      <nav className="px-5 py-6 flex-1 overflow-y-auto space-y-6">
+        {menuGroups
+          .filter((group) => !group.adminOnly || isAdmin)
+          .map((group) => (
+            <div key={group.title ?? "utama"}>
+              {group.title && (
+                <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-3 mb-2">
+                  {group.title}
+                </p>
+              )}
 
-        <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-3 mb-4">
-          Menu Utama
-        </p>
+              <div className="space-y-1">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const href = routes[item.label];
+                  const [hrefPath, hrefQuery] = (href ?? "").split("?");
+                  // Halaman /import termasuk bagian Bank Soal
+                  const currentPath = pathname.startsWith("/import") ? "/bank-soal" : pathname;
+                  const active = href
+                    ? hrefQuery
+                      ? currentPath === hrefPath &&
+                        (typeof window !== "undefined"
+                          ? window.location.search === `?${hrefQuery}` ||
+                            (!window.location.search && hrefQuery === "tab=mapel")
+                          : hrefQuery === "tab=mapel")
+                      : currentPath === hrefPath || currentPath.startsWith(`${hrefPath}/`)
+                    : activePage === item.label;
 
-        <nav className="space-y-2">
-          {navigation.map((item) => {
-            const Icon = item.icon;
-            const active = activePage === item.label;
+                  return (
+                    <button
+                      key={item.label}
+                      onClick={() => (href ? router.push(href) : onNavigate(item.label))}
+                      className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium transition ${
+                        active
+                          ? "bg-[#EAF2FC] text-[#15395D]"
+                          : "text-slate-500 hover:bg-slate-50 hover:text-[#15395D]"
+                      }`}
+                    >
+                      <Icon size={19} />
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+      </nav>
 
-            return (
-              <button
-                key={item.label}
-                onClick={() => onNavigate(item.label)}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition ${
-                  active
-                    ? "bg-[#EAF2FC] text-[#15395D]"
-                    : "text-slate-500 hover:bg-slate-50 hover:text-[#15395D]"
-                }`}
-              >
-                <Icon size={19} />
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="border-t border-slate-100 my-7" />
-
-        <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-3 mb-4">
-          Akses Cepat
-        </p>
-
-        <div className="space-y-2">
-          {quickActions.map((item) => {
-            const Icon = item.icon;
-
-            return (
-              <button
-                key={item.label}
-                onClick={() =>
-                  onAction?.(item.label)
-                }
-                className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm text-slate-500 hover:bg-slate-50 hover:text-[#15395D] transition"
-              >
-                <Icon size={19} />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-
-      </div>
-
-      {/* USER PROFILE */}
+      {/* LOGOUT */}
       <div className="p-5 border-t border-slate-100">
-        <div className="flex items-center gap-3">
-
-          <div className="w-10 h-10 rounded-full bg-[#E3EDF9] text-[#15395D] flex items-center justify-center font-bold text-sm shrink-0">
-            {initials}
-          </div>
-
-          <div className="min-w-0">
-            <p className="text-sm font-semibold truncate">
-              {userName}
-            </p>
-            <p className="text-xs text-slate-400">
-              {userRole}
-            </p>
-          </div>
-
-        </div>
-
         <button
           onClick={onLogout}
           disabled={isLoggingOut}
-          className="w-full mt-4 flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-red-500 hover:bg-red-50 transition disabled:opacity-60 disabled:cursor-not-allowed"
+          className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-red-500 hover:bg-red-50 transition disabled:opacity-60 disabled:cursor-not-allowed"
         >
           <LogOut size={19} />
           {isLoggingOut ? "Keluar..." : "Keluar"}

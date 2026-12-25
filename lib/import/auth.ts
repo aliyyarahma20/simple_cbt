@@ -1,6 +1,9 @@
-﻿import "server-only";
+﻿
+import "server-only";
+
 import { createClient } from "@/lib/supabase/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { getPool } from "@/lib/db";
+import { RowDataPacket } from "mysql2";
 
 export type ImportRole = "POKJA" | "GURU";
 
@@ -13,7 +16,21 @@ export interface ImportUser {
   canImport: boolean;
 }
 
+interface UserRow extends RowDataPacket {
+  id: string;
+  full_name: string;
+  email: string;
+  role: string;
+  is_active: number | boolean;
+}
+
+interface GuruRow extends RowDataPacket {
+  id: string;
+  full_name: string;
+}
+
 export async function getImportUser(): Promise<ImportUser | null> {
+  // 1. Validasi session Supabase Auth
   const supabase = await createClient();
 
   const {
@@ -23,26 +40,31 @@ export async function getImportUser(): Promise<ImportUser | null> {
 
   if (authError || !user) return null;
 
-  const admin = createAdminClient();
+  // 2. Ambil profil dari MySQL
+  const pool = getPool();
 
-  const { data: profile, error } = await admin
-    .from("users")
-    .select("id, full_name, email, role, is_active")
-    .eq("id", user.id)
-    .maybeSingle();
+  const [rows] = await pool.execute<UserRow[]>(
+    `SELECT id, full_name, email, role, is_active
+     FROM users
+     WHERE id = ?
+     LIMIT 1`,
+    [user.id]
+  );
 
-  if (error) throw new Error(`Gagal membaca profil: ${error.message}`);
+  const profile = rows[0];
 
+  // 3. Validasi profil dan hak akses
   if (
     !profile ||
-    !profile.is_active ||
+    !Boolean(profile.is_active) ||
     (profile.role !== "POKJA" && profile.role !== "GURU")
   ) {
     return null;
   }
 
+  // 4. Return data user
   return {
-    id: profile.id,
+    id: String(profile.id),
     nama: profile.full_name,
     email: profile.email,
     role: profile.role,
@@ -52,19 +74,60 @@ export async function getImportUser(): Promise<ImportUser | null> {
 }
 
 export async function daftarGuru(): Promise<Record<string, string>> {
-  const admin = createAdminClient();
+  const pool = getPool();
 
-  const { data, error } = await admin
-    .from("users")
-    .select("id, full_name")
-    .eq("role", "GURU")
-    .eq("is_active", true);
-
-  if (error) {
-    throw new Error(`Gagal membaca daftar guru: ${error.message}`);
-  }
+  const [rows] = await pool.execute<GuruRow[]>(
+    `SELECT id, full_name
+     FROM users
+     WHERE role = 'GURU'
+     AND is_active = 1`
+  );
 
   return Object.fromEntries(
-    (data ?? []).map((guru) => [guru.full_name, guru.id])
+    rows.map((guru) => [guru.full_name, String(guru.id)])
   );
+}
+
+interface SubjectRow extends RowDataPacket {
+  id: string;
+  name: string;
+  code: string | null;
+}
+
+interface ClassRow extends RowDataPacket {
+  id: string;
+  name: string;
+  grade: string;
+}
+
+export interface OpsiIdentitas {
+  subjects: SubjectRow[];
+  classes: ClassRow[];
+  teachers: GuruRow[];
+}
+
+export async function daftarIdentitas(): Promise<OpsiIdentitas> {
+  const pool = getPool();
+
+  const [[subjects], [classes], [teachers]] = await Promise.all([
+    pool.execute<SubjectRow[]>(
+      `SELECT id, name, code
+       FROM subjects
+       ORDER BY name`
+    ),
+    pool.execute<ClassRow[]>(
+      `SELECT id, name, grade
+       FROM classes
+       ORDER BY grade, name`
+    ),
+    pool.execute<GuruRow[]>(
+      `SELECT id, full_name
+       FROM users
+       WHERE role = 'GURU'
+       AND is_active = 1
+       ORDER BY full_name`
+    ),
+  ]);
+
+  return { subjects, classes, teachers };
 }

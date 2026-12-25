@@ -2,10 +2,15 @@
 
 import { useRef, useState } from "react";
 import type { HasilSimpan, PratinjauFile } from "@/lib/import/types";
+import { isiOtomatis } from "@/lib/import/cocokan";
+
 import PeriksaSoal, {
+  type IdentitasPerFile,
   type ItemPeriksa,
   type Marks,
+  type OpsiIdentitas,
   type Penanda,
+  type PilihanIdentitas,
 } from "./periksa-soal";
 
 /* ───────────────────────── Types (sama seperti sebelumnya) ───────────────────────── */
@@ -43,6 +48,7 @@ type PreviewResponse = {
   mode: string;
   ringkasan: Record<"GREEN" | "YELLOW" | "RED", number>;
   files: PratinjauLengkap[];
+  identitas: OpsiIdentitas;
 };
 
 type SaveResponse = {
@@ -83,7 +89,15 @@ const css = `
   padding-bottom: 120px;
 }
 .imp * { box-sizing: border-box; }
-.imp-head { background: var(--navy); color: #fff; padding: 28px 20px 30px; }
+.imp-head {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  background: var(--navy);
+  color: #fff;
+  padding: calc(20px + env(safe-area-inset-top, 0px)) 20px 20px;
+  box-shadow: 0 2px 10px rgba(18, 56, 92, .18);
+}
 .imp-head-in { max-width: 720px; margin: 0 auto; display: flex; align-items: center; gap: 14px; }
 .imp-back {
   width: 42px; height: 42px; border-radius: 12px; border: 0; cursor: pointer;
@@ -247,12 +261,40 @@ export default function ImportPage() {
   const [queue, setQueue] = useState<number[] | null>(null);
   const [marks, setMarks] = useState<Marks>({});
 
+  // Identitas per file
+  const [identitasOptions, setIdentitasOptions] = useState<OpsiIdentitas>({
+    subjects: [],
+    classes: [],
+    teachers: [],
+  });
+  const [identitasValues, setIdentitasValues] = useState<IdentitasPerFile>({});
+
   function setMark(key: string, value: Penanda | null) {
     setMarks((prev) => {
       const next = { ...prev };
       if (value) next[key] = value;
       else delete next[key];
       return next;
+    });
+  }
+
+  function handleIdentitasChange(
+    fileIndex: number,
+    field: keyof PilihanIdentitas,
+    value: string
+  ) {
+    setIdentitasValues((prev) => {
+      const lama: PilihanIdentitas = prev[fileIndex] ?? {
+        subject_id: "",
+        class_id: "",
+        exam_type: "",
+        teacher_id: "",
+      };
+
+      return {
+        ...prev,
+        [fileIndex]: { ...lama, [field]: value } as PilihanIdentitas,
+      };
     });
   }
 
@@ -287,6 +329,10 @@ export default function ImportPage() {
     form.append("dryRun", String(dryRun));
     form.append("hanya", only);
 
+    if (!dryRun) {
+      form.append("identitas", JSON.stringify(identitasValues));
+    }
+
     try {
       const response = await fetch("/api/import", {
         method: "POST",
@@ -302,8 +348,14 @@ export default function ImportPage() {
 
       if (dryRun) {
         const res = data as PreviewResponse;
+
+        const opsi = res.identitas ?? { subjects: [], classes: [], teachers: [] };
+
         setPreview(res);
+        setIdentitasOptions(opsi);
+        setIdentitasValues(isiOtomatis(res.files, opsi, {}));
         setMarks({});
+
         // Satu file: langsung masuk ke pemeriksaan soal.
         if (res.files.length === 1 && punyaButir(res.files[0])) {
           setQueue([0]);
@@ -371,9 +423,18 @@ export default function ImportPage() {
             hidden
             onChange={(event) => {
               const selected = event.currentTarget.files?.[0] ?? null;
+
               setFile(selected);
               setPreview(null);
               setResults(null);
+              setIdentitasValues({});
+              setIdentitasOptions({
+                subjects: [],
+                classes: [],
+                teachers: [],
+              });
+              setMarks({});
+              setQueue(null);
               setError("");
             }}
           />
@@ -604,6 +665,9 @@ export default function ImportPage() {
           marks={marks}
           onMark={setMark}
           onClose={() => setQueue(null)}
+          identitasOptions={identitasOptions}
+          identitasValues={identitasValues}
+          onIdentitasChange={handleIdentitasChange}
         />
       )}
 

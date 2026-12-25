@@ -26,7 +26,7 @@ export default function Topbar({
     .toUpperCase();
 
   return (
-    <header className="hidden lg:flex h-[88px] bg-[#15395D] text-white border-b border-white/10 items-center justify-between px-8 xl:px-12">
+    <header className="sticky top-0 z-20 hidden lg:flex h-[88px] bg-[#15395D] text-white border-b border-white/10 items-center justify-between px-8 xl:px-12">
 
       <div>
         <h1 className="text-lg font-bold">

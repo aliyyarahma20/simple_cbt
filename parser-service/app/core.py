@@ -13,6 +13,9 @@ from docx.oxml.ns import qn
 from openpyxl import load_workbook
 from docx.text.paragraph import Paragraph
 from docx.table import Table
+from lxml import etree
+import xml.etree.ElementTree as ET
+from omml2latex import convert_omml
 
 _R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _VML = "urn:schemas-microsoft-com:vml"
@@ -152,18 +155,45 @@ def id_gambar(p_elm):
     ids += [e.get("{%s}id" % _R) for e in p_elm.iter("{%s}imagedata" % _VML) if e.get("{%s}id" % _R)]
     return ids
 
+def isi_rumus(teks, rumus):
+    """Ganti {{rumusN}} dengan $latex$."""
+    def ganti(m):
+        i = int(m[1]) - 1
+        if 0 <= i < len(rumus) and rumus[i]:
+            return f"${rumus[i]}$"
+        return m[0]
+    return re.sub(r"\{\{rumus(\d+)\}\}", ganti, teks or "")
+
 def teks_dan_rumus(p):
-    """Teks paragraf. Enter lunak (Shift+Enter) jadi baris baru; rumus (OMML) jadi {{rumusN}}."""
+    """Ekstrak teks paragraf dan konversi rumus OMML menjadi LaTeX."""
     parts, maths = [], []
+
     for ch in p._p.iterchildren():
         if ch.tag == qn("w:r"):
             for x in ch:
-                if x.tag == qn("w:t"): parts.append(x.text or "")
-                elif x.tag in (qn("w:br"), qn("w:cr")): parts.append("\n")
-                elif x.tag == qn("w:tab"): parts.append(" ")
+                if x.tag == qn("w:t"):
+                    parts.append(x.text or "")
+                elif x.tag in (qn("w:br"), qn("w:cr")):
+                    parts.append("\n")
+                elif x.tag == qn("w:tab"):
+                    parts.append(" ")
+
         elif ch.tag in (qn("m:oMath"), qn("m:oMathPara")):
-            maths.append("".join(t.text or "" for t in ch.iter(qn("m:t"))))
+            try:
+                # Ubah elemen XML dari python-docx menjadi ElementTree.
+                math_xml = etree.tostring(ch, encoding="unicode")
+                math_node = ET.fromstring(math_xml)
+
+                # Konversi OMML menjadi LaTeX.
+                latex = convert_omml(math_node)
+                maths.append(latex)
+
+            except Exception as e:
+                print(f"Gagal konversi rumus: {e}")
+                maths.append("")
+
             parts.append("{{rumus%d}}" % len(maths))
+
     return "".join(parts), maths
 
 def _simpan_blob(doc, rid, img_dir, nama_dasar):
@@ -632,18 +662,70 @@ MODE_DB_BARU = False   # False = hanya kolom yang SUDAH ADA di DB; True = ikut k
 
 # ---- Kamus mapel (nantinya = tabel subjects + subject_aliases) ----
 SUBJECT_ALIASES = {
-    "Matematika":       ["matematika", "mtk", "mat", "math"],
-    "Bahasa Indonesia": ["bahasa indonesia", "b indonesia", "bindo", "b indo", "bhs indonesia", "indonesia"],
-    "Bahasa Inggris":   ["bahasa inggris", "b inggris", "bing", "bhs inggris", "english", "inggris"],
-    "Informatika":      ["informatika", "tik"],
-    "Bahasa Jepang":    ["bahasa jepang", "b jepang", "bjepang", "nihongo", "jepang"],
-    "IPA":              ["ipa", "fisika", "kimia", "biologi"],
-    "PKN":              ["pkn", "ppkn", "pancasila"],
-    "PAI":              ["pai", "pendidikan agama", "agama"],
-    "Sejarah":          ["sejarah", "sejarah indonesia"],
-    "Seni Budaya":      ["seni budaya"],
-    "PJOK":             ["pjok", "penjaskes", "olahraga"],
-    "Bahasa Sunda":     ["bahasa sunda", "b sunda", "sunda"],
+    "Matematika": [
+        "matematika",
+        "mtk",
+        "math",
+    ],
+
+    "Bahasa Indonesia": [
+        "bahasa indonesia",
+        "b indonesia",
+        "bindo",
+        "b indo",
+        "bhs indonesia",
+    ],
+
+    "Bahasa Inggris": [
+        "bahasa inggris",
+        "b inggris",
+        "bing",
+        "bhs inggris",
+        "english",
+    ],
+
+    "Informatika": [
+        "informatika",
+        "tik",
+    ],
+
+    "Pendidikan Agama dan Budi Pekerti": [
+        "pendidikan agama dan budi pekerti",
+        "pendidikan agama",
+        "agama dan budi pekerti",
+        "pai",
+        "pabp",
+    ],
+
+    "Pendidikan Pancasila": [
+        "pendidikan pancasila",
+        "pancasila",
+        "ppkn",
+        "pkn",
+    ],
+
+    "Pendidikan Jasmani, Olahraga, dan Kesehatan": [
+        "pendidikan jasmani olahraga dan kesehatan",
+        "pendidikan jasmani",
+        "pjok",
+        "penjaskes",
+    ],
+
+    "Sejarah": [
+        "sejarah",
+        "sejarah indonesia",
+    ],
+
+    "Seni Budaya": [
+        "seni budaya",
+        "sbk",
+    ],
+
+    "Projek Ilmu Pengetahuan Alam dan Sosial": [
+        "projek ilmu pengetahuan alam dan sosial",
+        "projek ipas",
+        "pipas",
+    ],
 }
 JURUSAN = {   # kode: [alias]. Ganti kode LOGISTIK / FARMASI dengan singkatan yang dipakai sekolah
     "DPIB":     ["dpib", "desain pemodelan dan informasi bangunan"],
@@ -821,7 +903,7 @@ def to_rows(paket, meta, info, level, warn, job_id, uploaded_by="<UUID_AKUN_LOGI
         pid = str(uuid.uuid4())
         passage_ids[b["id"]] = pid
         rows["question_passages"].append({
-            "id": pid, "exam_id": exam_id, "passage_number": no, "passage_text": b["teks"],
+            "id": pid, "exam_id": exam_id, "passage_number": no, "passage_text": isi_rumus(b["teks"], b["rumus"]),
             "start_question_number": b["mulai"], "end_question_number": b["akhir"],
         })
         for fn_ in b["gambar"]:      # tabel passage_files hanya muncul bila ada gambar bacaan
@@ -834,13 +916,13 @@ def to_rows(paket, meta, info, level, warn, job_id, uploaded_by="<UUID_AKUN_LOGI
         q = {"id": qid, "exam_id": exam_id, "import_batch_id": batch_id, "question_number": s["no"],
              "question_type": {"ESAI": ENUM["question_type_esai"], "PGK": ENUM["question_type_pgk"]}.get(
                  str(s.get("jenis", "PG")).upper(), ENUM["question_type"]),
-             "question_text": s["soal"],
+             "question_text": isi_rumus(s["soal"], s["rumus"]),
              "correct_answer": s["kunci"], "points": 1,
              "passage_id": passage_ids.get(s.get("bacaan_id"))}
         if MODE_DB_BARU: q.update({"needs_review": s["no"] in gagal, "import_warnings": [e for e in errs if e.startswith(f"No {s['no']}:")]})
         rows["questions"].append(q)
         for lab, txt in s["opsi"].items():
-            rows["question_options"].append({"id": str(uuid.uuid4()), "question_id": qid, "option_label": lab, "option_text": txt})
+            rows["question_options"].append({"id": str(uuid.uuid4()), "question_id": qid, "option_label": lab, "option_text": isi_rumus(txt, s["rumus"])})
         for fn_ in s["gambar"]:
             rows["question_files"].append({"id": str(uuid.uuid4()), "question_id": qid, "file_type": ENUM["file_type_img"],
                                            "file_name": fn_, "storage_path": f"questions/{exam_id}/{fn_}"})

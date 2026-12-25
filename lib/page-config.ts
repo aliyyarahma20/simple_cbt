@@ -11,7 +11,7 @@ export type RouteParams = Record<string, string>;
 export const NAV_ROUTES: Record<NavLabel, string> = {
   Beranda: "/dashboard",
   Ujian: "/ujian",
-  Soal: "/soal",
+  Soal: "/bank-soal",
   Profil: "/profil",
 };
 

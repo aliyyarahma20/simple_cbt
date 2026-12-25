@@ -66,6 +66,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
   };
 
   const handleAction = (label: string) => {
+    if (label === "Impor Massal") {
+      router.push("/import");
+      return;
+    }
+
     alert(`Fitur ${label} akan dikembangkan selanjutnya.`);
   };
 

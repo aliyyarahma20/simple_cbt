@@ -13,7 +13,7 @@ function createPool(): Pool {
   ];
 
   for (const key of requiredEnv) {
-    if (!process.env[key]) {
+    if (process.env[key] === undefined) {
       throw new Error(`Environment variable ${key} belum diatur.`);
     }
   }
