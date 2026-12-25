@@ -1,41 +1,19 @@
 
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import type { NextRequest } from "next/server";
+import { withAuthenticatedUser } from "@/lib/auth";
 import { getPool } from "@/lib/db";
 
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
   try {
-    // 1. Verifikasi session
-    const supabase = await createClient();
+    // 1. Verifikasi JWT, 2. validasi role POKJA
+    const auth = await withAuthenticatedUser(request, async (_connection, user) => user.role);
 
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Unauthorized. Silakan login terlebih dahulu.",
-        },
-        { status: 401 }
-      );
+    if (!auth.success) {
+      return auth.response;
     }
 
-    // 2. Validasi role POKJA
-    const { data: profile, error: profileError } = await supabase
-      .from("users")
-      .select("id, role, is_active")
-      .eq("id", user.id)
-      .single();
-
-    if (
-      profileError ||
-      !profile ||
-      profile.role !== "POKJA" ||
-      !profile.is_active
-    ) {
+    if (auth.data !== "POKJA") {
       return NextResponse.json(
         {
           success: false,
@@ -148,7 +126,7 @@ export async function GET(request: Request) {
     );
 
     // 7. Ambil data audit logs
-    const [rows] = await pool.execute(
+    const [rows] = await pool.query(
       `SELECT
         id,
         actor_id,
