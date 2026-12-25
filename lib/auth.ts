@@ -1,11 +1,10 @@
-
 import type { NextRequest } from "next/server";
-import type { PoolClient } from "pg";
+import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { NextResponse } from "next/server";
 import { withUserTransaction } from "./db-transaction";
 import { verifyToken, type AppRole } from "./jwt";
 
-export interface AuthenticatedUser {
+export interface AuthenticatedUser extends RowDataPacket {
   id: string;
   full_name: string;
   email: string;
@@ -19,29 +18,21 @@ type AuthResult<T> =
 export async function withAuthenticatedUser<T>(
   request: NextRequest,
   callback: (
-    client: PoolClient,
+    connection: PoolConnection,
     user: AuthenticatedUser
   ) => Promise<T>
 ): Promise<AuthResult<T>> {
-  const authHeader = request.headers.get("authorization");
-
-  if (!authHeader?.startsWith("Bearer ")) {
-    return {
-      success: false,
-      response: NextResponse.json(
-        { success: false, message: "Token autentikasi tidak ditemukan." },
-        { status: 401 }
-      ),
-    };
-  }
-
-  const token = authHeader.slice(7).trim();
+  // Membaca JWT dari HttpOnly cookie.
+  const token = request.cookies.get("auth_token")?.value;
 
   if (!token) {
     return {
       success: false,
       response: NextResponse.json(
-        { success: false, message: "Token autentikasi tidak valid." },
+        {
+          success: false,
+          message: "Token autentikasi tidak ditemukan.",
+        },
         { status: 401 }
       ),
     };
@@ -55,7 +46,10 @@ export async function withAuthenticatedUser<T>(
     return {
       success: false,
       response: NextResponse.json(
-        { success: false, message: "Token tidak valid atau kedaluwarsa." },
+        {
+          success: false,
+          message: "Token tidak valid atau kedaluwarsa.",
+        },
         { status: 401 }
       ),
     };
@@ -64,26 +58,26 @@ export async function withAuthenticatedUser<T>(
   try {
     const data = await withUserTransaction(
       decoded.sub,
-      async (client) => {
-        const result = await client.query<AuthenticatedUser>(
+      async (connection) => {
+        const [rows] = await connection.execute<AuthenticatedUser[]>(
           `SELECT id, full_name, email, role
-           FROM public.users
-           WHERE id = $1 AND is_active = TRUE
+           FROM users
+           WHERE id = ? AND is_active = TRUE
            LIMIT 1`,
           [decoded.sub]
         );
 
-        if (result.rows.length === 0) {
+        if (rows.length === 0) {
           throw new Error("ACCOUNT_INACTIVE_OR_NOT_FOUND");
         }
 
-        const user = result.rows[0];
+        const user = rows[0];
 
         if (user.role !== decoded.role) {
           throw new Error("TOKEN_ROLE_MISMATCH");
         }
 
-        return callback(client, user);
+        return callback(connection, user);
       }
     );
 
@@ -112,7 +106,10 @@ export async function withAuthenticatedUser<T>(
       return {
         success: false,
         response: NextResponse.json(
-          { success: false, message: "Token autentikasi tidak valid." },
+          {
+            success: false,
+            message: "Token autentikasi tidak valid.",
+          },
           { status: 401 }
         ),
       };
@@ -123,7 +120,10 @@ export async function withAuthenticatedUser<T>(
     return {
       success: false,
       response: NextResponse.json(
-        { success: false, message: "Gagal memverifikasi akun." },
+        {
+          success: false,
+          message: "Gagal memverifikasi akun.",
+        },
         { status: 500 }
       ),
     };

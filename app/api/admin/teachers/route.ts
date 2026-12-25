@@ -1,222 +1,158 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import type { RowDataPacket } from "mysql2";
 
-const createTeacherSchema = z.object({
-  full_name: z.string().trim().min(2, "Nama minimal 2 karakter."),
-  email: z.string().trim().email("Format email tidak valid."),
-  password: z.string().min(8, "Password minimal 8 karakter."),
+import { getPool } from "@/lib/db";
+import { getImportUser } from "@/lib/import/auth";
+
+const updateTeacherSchema = z.object({
+  is_active: z.boolean({
+    message: "Status akun harus berupa boolean.",
+  }),
 });
 
-export async function POST(request: Request) {
+type RouteContext = {
+  params: Promise<{
+    id: string;
+  }>;
+};
+
+interface TeacherRow extends RowDataPacket {
+  id: string;
+  full_name: string;
+  email: string;
+  role: string;
+  is_active: number | boolean;
+}
+
+export async function PATCH(
+  request: Request,
+  context: RouteContext
+) {
   try {
-    // 1. Verifikasi session pemanggil
-    const supabase = await createClient();
+    // 1. Validasi ID guru
+    const { id } = await context.params;
 
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
+    const idValidation = z.string().uuid().safeParse(id);
 
-    if (authError || !user) {
+    if (!idValidation.success) {
       return NextResponse.json(
-        { success: false, message: "Belum terautentikasi." },
-        { status: 401 }
+        {
+          success: false,
+          message: "ID guru tidak valid.",
+        },
+        { status: 400 }
       );
     }
 
-    // 2. Pastikan pemanggil adalah POKJA yang aktif
-    const { data: profile, error: profileError } = await supabase
-      .from("users")
-      .select("role, is_active")
-      .eq("id", user.id)
-      .single();
-
-    if (
-      profileError ||
-      !profile ||
-      profile.role !== "POKJA" ||
-      !profile.is_active
-    ) {
-      return NextResponse.json(
-        { success: false, message: "Akses hanya untuk POKJA." },
-        { status: 403 }
-      );
-    }
-
-    // 3. Validasi input
-    const body: unknown = await request.json();
-    const validation = createTeacherSchema.safeParse(body);
+    // 2. Validasi body request
+    const body: unknown = await request.json().catch(() => null);
+    const validation = updateTeacherSchema.safeParse(body);
 
     if (!validation.success) {
       return NextResponse.json(
         {
           success: false,
-          message: "Data akun guru tidak valid.",
+          message: "Data perubahan tidak valid.",
           errors: validation.error.flatten().fieldErrors,
         },
         { status: 400 }
       );
     }
 
-    const { full_name, email, password } = validation.data;
+    const { is_active } = validation.data;
 
-    // 4. Buat akun melalui Supabase Auth Admin API
-    const admin = createAdminClient();
+    // 3. Ambil pengguna dari helper session aplikasi
+    const user = await getImportUser();
 
-    const { data: authData, error: createAuthError } =
-      await admin.auth.admin.createUser({
-        email,
-        password,
-        email_confirm: true,
-        user_metadata: {
-          full_name,
-        },
-      });
-
-    if (createAuthError || !authData.user) {
-      console.error("Create Auth user error:", createAuthError);
-
+    if (!user) {
       return NextResponse.json(
         {
           success: false,
-          message: "Gagal membuat akun guru.",
+          message: "Belum terautentikasi.",
+        },
+        { status: 401 }
+      );
+    }
+
+    // 4. Pastikan pengguna adalah POKJA aktif
+    // getImportUser hanya mengembalikan profil aktif.
+    if (user.role !== "POKJA") {
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            "Akses ditolak. Hanya POKJA aktif yang dapat mengelola akun guru.",
+        },
+        { status: 403 }
+      );
+    }
+
+    // 5. Cegah POKJA menonaktifkan akunnya sendiri
+    if (id === user.id && !is_active) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Anda tidak dapat menonaktifkan akun sendiri.",
         },
         { status: 400 }
       );
     }
 
-    // 5. Buat profil di public.users
-    const { data: newTeacher, error: insertProfileError } = await admin
-      .from("users")
-      .insert({
-        id: authData.user.id,
-        full_name,
-        email,
-        role: "GURU",
-        is_active: true,
-      })
-      .select("id, full_name, email, role, is_active")
-      .single();
+    const pool = getPool();
 
-    // 6. Jika profil gagal dibuat, hapus akun Auth agar tidak yatim
-    if (insertProfileError || !newTeacher) {
-      console.error("Insert teacher profile error:", insertProfileError);
+    // 6. Periksa akun guru tujuan
+    const [teachers] = await pool.execute<TeacherRow[]>(
+      `SELECT id, full_name, email, role, is_active
+       FROM users
+       WHERE id = ? AND role = ?
+       LIMIT 1`,
+      [id, "GURU"]
+    );
 
-      const { error: deleteAuthError } =
-        await admin.auth.admin.deleteUser(authData.user.id);
-
-      if (deleteAuthError) {
-        console.error(
-          "Rollback delete Auth user error:",
-          deleteAuthError
-        );
-      }
-
+    if (teachers.length === 0) {
       return NextResponse.json(
         {
           success: false,
-          message:
-            "Akun Auth berhasil dibuat, tetapi profil database gagal disimpan.",
+          message: "Akun guru tidak ditemukan.",
         },
-        { status: 500 }
+        { status: 404 }
       );
     }
 
-    // 7. Berhasil
-    return NextResponse.json(
-      {
-        success: true,
-        message: "Akun guru berhasil dibuat.",
-        data: {
-          user: newTeacher,
+    // 7. Perbarui status akun guru
+    await pool.execute(
+      `UPDATE users
+       SET is_active = ?
+       WHERE id = ? AND role = ?`,
+      [is_active ? 1 : 0, id, "GURU"]
+    );
+
+    const teacher = teachers[0];
+
+    return NextResponse.json({
+      success: true,
+      message: is_active
+        ? "Akun guru berhasil diaktifkan."
+        : "Akun guru berhasil dinonaktifkan.",
+      data: {
+        teacher: {
+          id: teacher.id,
+          full_name: teacher.full_name,
+          email: teacher.email,
+          role: teacher.role,
+          is_active,
         },
       },
-      { status: 201 }
-    );
+    });
   } catch (error) {
-    console.error("Create teacher error:", error);
+    console.error("Update teacher error:", error);
 
     return NextResponse.json(
       {
         success: false,
         message: "Terjadi kesalahan pada server.",
-        error:
-          error instanceof Error
-            ? error.message
-            : "Unknown server error.",
       },
-      { status: 500 }
-    );
-  }
-}
-
-export async function GET() {
-  try {
-    // 1. Verifikasi session
-    const supabase = await createClient();
-
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      return NextResponse.json(
-        { success: false, message: "Belum terautentikasi." },
-        { status: 401 }
-      );
-    }
-
-    // 2. Pastikan pengguna adalah POKJA aktif
-    const { data: profile, error: profileError } = await supabase
-      .from("users")
-      .select("role, is_active")
-      .eq("id", user.id)
-      .single();
-
-    if (
-      profileError ||
-      !profile ||
-      profile.role !== "POKJA" ||
-      !profile.is_active
-    ) {
-      return NextResponse.json(
-        { success: false, message: "Akses hanya untuk POKJA." },
-        { status: 403 }
-      );
-    }
-
-    // 3. Ambil semua profil GURU
-    const { data: teachers, error: teachersError } = await supabase
-      .from("users")
-      .select("id, full_name, email, role, is_active, created_at")
-      .eq("role", "GURU")
-      .order("created_at", { ascending: false });
-
-    if (teachersError) {
-      console.error("Get teachers error:", teachersError);
-
-      return NextResponse.json(
-        { success: false, message: "Gagal mengambil daftar guru." },
-        { status: 500 }
-      );
-    }
-
-    return NextResponse.json({
-      success: true,
-      message: "Daftar guru berhasil diambil.",
-      data: {
-        teachers,
-        total: teachers.length,
-      },
-    });
-  } catch (error) {
-    console.error("Get teachers error:", error);
-
-    return NextResponse.json(
-      { success: false, message: "Terjadi kesalahan pada server." },
       { status: 500 }
     );
   }

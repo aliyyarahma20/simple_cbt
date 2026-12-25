@@ -1,8 +1,7 @@
+import mysql, { type Pool } from "mysql2/promise";
 
-import { Pool } from "pg";
-
-const globalForPg = globalThis as unknown as {
-  pgPool?: Pool;
+const globalForMySQL = globalThis as unknown as {
+  mysqlPool?: Pool;
 };
 
 function createPool(): Pool {
@@ -11,7 +10,6 @@ function createPool(): Pool {
     "DB_PORT",
     "DB_NAME",
     "DB_USER",
-    "DB_PASSWORD",
   ];
 
   for (const key of requiredEnv) {
@@ -20,27 +18,40 @@ function createPool(): Pool {
     }
   }
 
-  return new Pool({
+  const port = Number(process.env.DB_PORT);
+
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("DB_PORT tidak valid.");
+  }
+
+  console.log("Database connection config:", {
     host: process.env.DB_HOST,
-    port: Number(process.env.DB_PORT),
+    port: process.env.DB_PORT,
+    database: process.env.DB_NAME,
+    user: process.env.DB_USER,
+  });
+
+  return mysql.createPool({
+    host: process.env.DB_HOST,
+    port,
     database: process.env.DB_NAME,
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD,
-    max: 10,
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 5000,
-    ssl: false,
+
+    waitForConnections: true,
+    connectionLimit: 10,
+    queueLimit: 0,
+    enableKeepAlive: true,
+    connectTimeout: 10000,
+
+    allowPublicKeyRetrieval: true,
   });
 }
 
 export function getPool(): Pool {
-  if (!globalForPg.pgPool) {
-    globalForPg.pgPool = createPool();
-
-    globalForPg.pgPool.on("error", (error) => {
-      console.error("Unexpected PostgreSQL pool error:", error);
-    });
+  if (!globalForMySQL.mysqlPool) {
+    globalForMySQL.mysqlPool = createPool();
   }
 
-  return globalForPg.pgPool;
+  return globalForMySQL.mysqlPool;
 }
