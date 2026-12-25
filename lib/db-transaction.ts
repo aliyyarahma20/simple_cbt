@@ -1,32 +1,25 @@
-
-import type { PoolClient } from "pg";
+import type { PoolConnection } from "mysql2/promise";
 import { getPool } from "./db";
 
 export async function withUserTransaction<T>(
-  userId: string,
-  callback: (client: PoolClient) => Promise<T>
+  _userId: string,
+  callback: (connection: PoolConnection) => Promise<T>
 ): Promise<T> {
   const pool = getPool();
-  const client = await pool.connect();
+  const connection = await pool.getConnection();
 
   try {
-    await client.query("BEGIN");
+    await connection.beginTransaction();
 
-    // Mengatur identitas user untuk RLS selama transaksi ini.
-    await client.query(
-      "SELECT set_config('app.user_id', $1, TRUE)",
-      [userId]
-    );
+    const result = await callback(connection);
 
-    const result = await callback(client);
-
-    await client.query("COMMIT");
+    await connection.commit();
 
     return result;
   } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
+    await connection.rollback();
     throw error;
   } finally {
-    client.release();
+    connection.release();
   }
 }

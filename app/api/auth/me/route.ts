@@ -1,65 +1,32 @@
-import { NextResponse } from "next/server";
 import { connection } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import type { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
+import { withAuthenticatedUser } from "@/lib/auth";
 
-export async function GET() {
-  // Harus di luar try-catch agar sinyal prerender Next.js tidak tertangkap.
+export async function GET(request: NextRequest) {
+  // Memastikan route menggunakan request-time rendering.
   await connection();
 
   try {
-    const supabase = await createClient();
+    const result = await withAuthenticatedUser(
+      request,
+      async (_connection, user) => ({
+        id: user.id,
+        full_name: user.full_name,
+        email: user.email,
+        role: user.role,
+      })
+    );
 
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Belum terautentikasi.",
-        },
-        { status: 401 }
-      );
-    }
-
-    const { data: profile, error: profileError } = await supabase
-      .from("users")
-      .select("id, full_name, email, role, is_active")
-      .eq("id", user.id)
-      .single();
-
-    if (profileError || !profile) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Profil pengguna tidak ditemukan.",
-        },
-        { status: 403 }
-      );
-    }
-
-    if (!profile.is_active) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Akun tidak aktif.",
-        },
-        { status: 403 }
-      );
+    if (!result.success) {
+      return result.response;
     }
 
     return NextResponse.json({
       success: true,
       message: "Autentikasi berhasil.",
       data: {
-        user: {
-          id: profile.id,
-          full_name: profile.full_name,
-          email: profile.email,
-          role: profile.role,
-        },
+        user: result.data,
       },
     });
   } catch (error) {
