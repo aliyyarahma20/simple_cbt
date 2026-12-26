@@ -60,16 +60,21 @@ export default function LoginPage() {
     if (role === "Siswa") {
     const examToken = token.trim().toUpperCase();
 
-    // Validasi sementara (UI saja). Ganti dengan pengecekan ke backend.
-    if (!/^[A-Z0-9]{4,10}$/.test(examToken)) {
+    try {
+      setIsLoading(true);
+      const ujian = await apiRequest<{ className: string }>("/api/siswa/token", {
+        method: "POST",
+        body: JSON.stringify({ token: examToken }),
+      });
+      startSiswaSession(examToken, ujian.className);
+      router.push("/siswa/biodata");
+    } catch (error) {
       setErrorMessage(
-        "Token ujian tidak valid. Periksa kembali token dari guru atau POKJA."
+        error instanceof Error ? error.message : "Gagal memeriksa token."
       );
-      return;
+    } finally {
+      setIsLoading(false);
     }
-
-    startSiswaSession(examToken);
-    router.push("/siswa/biodata");
     return;
   }
 
@@ -331,7 +336,7 @@ export default function LoginPage() {
               )}
 
               {/* ERROR MESSAGE */}
-              {errorMessage && role === "Guru" && (
+              {errorMessage && (
                 <div
                   role="alert"
                   className="mb-4 rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-600"

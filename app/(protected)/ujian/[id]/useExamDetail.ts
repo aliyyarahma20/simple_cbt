@@ -12,6 +12,7 @@ export type ExamDetail = {
   totalParticipants: number | string;
   status: "Berlangsung" | "Menunggu" | "Terjadwal" | "Selesai";
   description: string;
+  token: string | null;
   instructions: string[];
 };
 
