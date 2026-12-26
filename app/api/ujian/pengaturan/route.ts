@@ -1,0 +1,64 @@
+import { NextResponse } from "next/server";
+import type { RowDataPacket } from "mysql2";
+import { getPool } from "@/lib/db";
+import { getImportUser } from "@/lib/import/auth";
+import { ambilPengaturan } from "@/lib/exam-lock";
+
+/** Hanya POKJA atau pembuat ujian. */
+async function cekAkses(request: Request) {
+  const user = await getImportUser();
+  if (!user) return { error: NextResponse.json({ message: "Silakan login" }, { status: 401 }) };
+
+  const id = new URL(request.url).searchParams.get("id") ?? "";
+  const [rows] = await getPool().query<RowDataPacket[]>(
+    "SELECT id FROM exams WHERE id = ? AND (? = 'POKJA' OR created_by = ?)",
+    [id, user.role, user.id]
+  );
+
+  return rows.length
+    ? { id }
+    : { error: NextResponse.json({ message: "Tidak punya akses ke ujian ini" }, { status: 403 }) };
+}
+
+export async function GET(request: Request) {
+  const akses = await cekAkses(request);
+  if (akses.error) return akses.error;
+  return NextResponse.json(await ambilPengaturan(akses.id));
+}
+
+export async function PUT(request: Request) {
+  try {
+    const akses = await cekAkses(request);
+    if (akses.error) return akses.error;
+
+    const b = await request.json();
+    const limit = Number(b.violationLimit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
+      return NextResponse.json({ message: "Batas pelanggaran harus 1-20" }, { status: 400 });
+    }
+    if (!["warning", "lock", "submit"].includes(b.violationAction)) {
+      return NextResponse.json({ message: "Tindakan tidak valid" }, { status: 400 });
+    }
+
+    const nilai = [
+      !!b.enabled, !!b.tabSwitch, !!b.fullscreen, !!b.windowBlur,
+      !!b.copyPaste, !!b.rightClick, limit, b.violationAction,
+    ];
+
+    await getPool().query(
+      `INSERT INTO exam_settings
+         (exam_id, exam_lock_enabled, tab_switch, fullscreen, window_blur,
+          copy_paste, right_click, violation_limit, violation_action)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         exam_lock_enabled = ?, tab_switch = ?, fullscreen = ?, window_blur = ?,
+         copy_paste = ?, right_click = ?, violation_limit = ?, violation_action = ?`,
+      [akses.id, ...nilai, ...nilai]
+    );
+
+    return NextResponse.json({ message: "Pengaturan Exam Lock tersimpan" });
+  } catch (error) {
+    console.error("Simpan pengaturan:", error);
+    return NextResponse.json({ message: "Gagal menyimpan pengaturan" }, { status: 500 });
+  }
+}

@@ -112,6 +112,27 @@ export default function EditExamClient({ id }: EditExamClientProps) {
 
   const [violationAction, setViolationAction] = useState("warning");
 
+  const [lockReady, setLockReady] = useState(false);
+
+  useEffect(() => {
+    fetch(`/api/ujian/pengaturan?id=${encodeURIComponent(id)}`, { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json();
+        setExamLockEnabled(data.enabled);
+        setMonitoring({
+          tabSwitch: data.tabSwitch,
+          fullscreen: data.fullscreen,
+          windowBlur: data.windowBlur,
+          copyPaste: data.copyPaste,
+          rightClick: data.rightClick,
+        });
+        setViolationLimit(data.violationLimit);
+        setViolationAction(data.violationAction);
+        setLockReady(true);
+      });
+  }, [id]);
+
   const [questions, setQuestions] = useState<Question[]>([]);
 
   const [newQuestion, setNewQuestion] = useState<Question | null>(null);
@@ -195,6 +216,21 @@ export default function EditExamClient({ id }: EditExamClientProps) {
   const handleSave = async () => {
     setSaving(true);
     try {
+      if (activeTab === "exam-lock") {
+        const res = await fetch(`/api/ujian/pengaturan?id=${encodeURIComponent(id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            enabled: examLockEnabled,
+            ...monitoring,
+            violationLimit,
+            violationAction,
+          }),
+        });
+        alert((await res.json()).message);
+        return;
+      }
+
       const res = await fetch(`/api/ujian?id=${encodeURIComponent(id)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -788,9 +824,8 @@ export default function EditExamClient({ id }: EditExamClientProps) {
               <Info size={18} className="mt-0.5 shrink-0" />
               <p className="text-xs leading-relaxed">
                 Beberapa aktivitas browser memiliki keterbatasan
-                deteksi. Pengaturan ini merupakan konfigurasi
-                frontend dan belum menjalankan monitoring secara
-                langsung.
+                deteksi, terutama di HP. Simpan perubahan sebelum
+                siswa mulai mengerjakan.
               </p>
             </div>
           </div>
@@ -808,7 +843,7 @@ export default function EditExamClient({ id }: EditExamClientProps) {
 
           <button
             onClick={handleSave}
-            disabled={!ready || saving}
+            disabled={saving || (activeTab === "exam-lock" ? !lockReady : !ready)}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#15395D] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#102F4D] disabled:opacity-50"
           >
             <Save size={17} />

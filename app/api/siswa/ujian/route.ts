@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import { getPool } from "@/lib/db";
+import { pengaturanSiswa } from "@/lib/exam-lock";
 import { ambilPeserta } from "@/lib/siswa-ujian";
 
 export async function GET(request: NextRequest) {
@@ -10,9 +11,16 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ message: "Sesi tidak ditemukan. Masuk lagi dengan token." }, { status: 401 });
     }
 
+    const lock = await pengaturanSiswa(peserta.examId);
+    const [hitung] = await getPool().query<RowDataPacket[]>(
+      "SELECT COUNT(*) AS total FROM violations WHERE exam_participant_id = ?",
+      [peserta.id]
+    );
+    const violations = Number(hitung[0].total);
+
     // Soal hanya dikirim selama ujian berjalan.
     if (peserta.status !== "IN_PROGRESS") {
-      return NextResponse.json({ exam: peserta, questions: [], answers: {} });
+      return NextResponse.json({ exam: peserta, lock, violations, questions: [], answers: {} });
     }
 
     const pool = getPool();
@@ -56,6 +64,8 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       exam: peserta,
+      lock,
+      violations,
       questions: questions.map((q) => {
         const bacaan =
           passages.find((b) => b.id === q.passageId) ??

@@ -27,8 +27,8 @@ import {
   getSiswaSession,
   type SiswaSession,
 } from "@/lib/siswa-session";
-import { siswaExam } from "@/lib/siswa-mock";
 import { apiRequest } from "@/lib/api";
+import type { LockSettings } from "@/lib/exam-lock";
 import MathText from "@/app/(protected)/ujian/[id]/edit/MathText";
 
 // ==========================================
@@ -46,6 +46,8 @@ type Question = {
 };
 
 type ExamData = {
+  lock: LockSettings;
+  violations: number;
   exam: {
     subject: string;
     className: string;
@@ -57,18 +59,18 @@ type ExamData = {
 };
 
 type ViolationType =
-  | "tab"
-  | "blur"
-  | "fullscreen"
-  | "copy"
-  | "rightClick";
+  | "TAB_SWITCH"
+  | "WINDOW_BLUR"
+  | "EXIT_FULLSCREEN"
+  | "COPY"
+  | "RIGHT_CLICK";
 
 const VIOLATION_MESSAGES: Record<ViolationType, string> = {
-  tab: "Kamu terdeteksi berpindah tab atau aplikasi.",
-  blur: "Jendela ujian kehilangan fokus.",
-  fullscreen: "Kamu keluar dari mode layar penuh.",
-  copy: "Menyalin atau menempel tidak diizinkan selama ujian.",
-  rightClick: "Klik kanan tidak diizinkan selama ujian.",
+  TAB_SWITCH: "Kamu terdeteksi berpindah tab atau aplikasi.",
+  WINDOW_BLUR: "Jendela ujian kehilangan fokus.",
+  EXIT_FULLSCREEN: "Kamu keluar dari mode layar penuh.",
+  COPY: "Menyalin atau menempel tidak diizinkan selama ujian.",
+  RIGHT_CLICK: "Klik kanan tidak diizinkan selama ujian.",
 };
 
 function formatTime(totalSeconds: number) {
@@ -143,8 +145,9 @@ type ExamRunnerProps = {
 };
 
 function ExamRunner({ session, data }: ExamRunnerProps) {
-  const { lock } = siswaExam;
-  const { exam, questions, deadline } = data;
+  const { exam, questions, deadline, lock } = data;
+  const countRef = useRef(data.violations);
+  const leavingRef = useRef(false);
 
   const [answers, setAnswers] = useState<Record<string, string>>(data.answers);
   const [saveState, setSaveState] = useState("");
@@ -305,8 +308,8 @@ function ExamRunner({ session, data }: ExamRunnerProps) {
   // ==========================================
 
   const registerViolation = useCallback(
-    (type: ViolationType) => {
-      if (finishedRef.current) return;
+    async (type: ViolationType) => {
+      if (finishedRef.current || leavingRef.current) return;
 
       // Satu aksi bisa memicu beberapa event (mis. blur + tab berpindah)
       const time = Date.now();
@@ -315,21 +318,41 @@ function ExamRunner({ session, data }: ExamRunnerProps) {
 
       lastViolationRef.current = time;
 
-      const count = (getSiswaSession()?.violations ?? 0) + 1;
+      let count = countRef.current + 1;
+      let status = "IN_PROGRESS";
 
+      // Kalau ini bisa menutup ujian, kirim dulu jawaban yang tertunda.
+      if (lock.violationAction !== "warning" && count >= lock.violationLimit) {
+        await flush();
+      }
+
+      try {
+        // keepalive: tetap terkirim walau tab sedang disembunyikan.
+        const result = await apiRequest<{ count: number; status: string }>(
+          "/api/siswa/pelanggaran",
+          { method: "POST", keepalive: true, body: JSON.stringify({ type }) }
+        );
+        count = result.count;
+        status = result.status;
+      } catch {
+        // Offline: peringatan tetap ditampilkan.
+      }
+
+      countRef.current = count;
       updateSiswaSession(() => ({ violations: count }));
 
-      if (
-        lock.violationAction === "submit" &&
-        count >= lock.violationLimit
-      ) {
-        finish();
+      if (status !== "IN_PROGRESS") {
+        finishedRef.current = true;
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        }
+        updateSiswaSession(() => ({ finishedAt: Date.now() }));
         return;
       }
 
       setViolation({ type, count });
     },
-    [lock.violationAction, lock.violationLimit, finish]
+    [lock.violationAction, lock.violationLimit, flush]
   );
 
   useEffect(() => {
@@ -340,11 +363,11 @@ function ExamRunner({ session, data }: ExamRunnerProps) {
 
   useEffect(() => {
     const onVisibility = () => {
-      if (lock.tabSwitch && document.hidden) registerViolation("tab");
+      if (lock.tabSwitch && document.hidden) registerViolation("TAB_SWITCH");
     };
 
     const onBlur = () => {
-      if (lock.windowBlur) registerViolation("blur");
+      if (lock.windowBlur) registerViolation("WINDOW_BLUR");
     };
 
     const onFullscreenChange = () => {
@@ -353,23 +376,27 @@ function ExamRunner({ session, data }: ExamRunnerProps) {
         !document.fullscreenElement &&
         hasEnteredFullscreenRef.current
       ) {
-        registerViolation("fullscreen");
+        registerViolation("EXIT_FULLSCREEN");
       }
     };
 
     const onClipboard = (event: Event) => {
       event.preventDefault();
-      registerViolation("copy");
+      registerViolation("COPY");
     };
 
     const onContextMenu = (event: Event) => {
       event.preventDefault();
-      registerViolation("rightClick");
+      registerViolation("RIGHT_CLICK");
     };
 
     // Mencegah refresh/tutup tab yang tidak disengaja
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!finishedRef.current) event.preventDefault();
+      if (finishedRef.current) return;
+      event.preventDefault();
+      // Refresh halaman tidak dihitung sebagai pindah tab.
+      leavingRef.current = true;
+      setTimeout(() => (leavingRef.current = false), 3000);
     };
 
     document.addEventListener("visibilitychange", onVisibility);

@@ -20,6 +20,7 @@ import {
 } from "@/lib/siswa-session";
 import { siswaExam } from "@/lib/siswa-mock";
 import { apiRequest } from "@/lib/api";
+import type { LockSettings } from "@/lib/exam-lock";
 
 type InfoUjian = {
   subject: string;
@@ -30,6 +31,7 @@ type InfoUjian = {
   endTime: string | null;
   durationMinutes: number;
   totalQuestions: number;
+  lock: LockSettings;
 };
 
 export default function KonfirmasiPage() {
@@ -43,8 +45,8 @@ export default function KonfirmasiPage() {
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
-    apiRequest<{ exam: InfoUjian }>("/api/siswa/ujian")
-      .then((data) => setExam(data.exam))
+    apiRequest<{ exam: InfoUjian; lock: LockSettings }>("/api/siswa/ujian")
+      .then((data) => setExam({ ...data.exam, lock: data.lock }))
       .catch((err) => setError(err.message));
   }, []);
 
@@ -54,7 +56,7 @@ export default function KonfirmasiPage() {
     return <p className="p-8 text-center text-sm text-red-600">{error}</p>;
   }
 
-  const { lock } = siswaExam;
+  const { lock } = exam;
 
   const lockRules = [
     lock.fullscreen && "Ujian wajib dikerjakan dalam mode layar penuh.",

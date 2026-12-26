@@ -9,6 +9,7 @@ import { clearSiswaSession, useSiswaGuard } from "@/lib/siswa-session";
 import { apiRequest } from "@/lib/api";
 
 type Hasil = {
+  status: string;
   subject: string;
   type: string;
   answered: number;
@@ -59,12 +60,13 @@ export default function FinishedPage() {
         </div>
 
         <h1 className="mt-5 text-xl font-bold sm:text-2xl">
-          Ujian Selesai
+          {hasil?.status === "LOCKED" ? "Ujian Dikunci" : "Ujian Selesai"}
         </h1>
 
         <p className="mt-2 text-sm leading-relaxed text-slate-500">
-          Jawabanmu berhasil dikumpulkan. Terima kasih sudah
-          mengerjakan ujian dengan jujur.
+          {hasil?.status === "LOCKED"
+            ? "Batas pelanggaran tercapai. Jawaban yang tersimpan tetap tercatat. Hubungi pengawas."
+            : "Jawabanmu berhasil dikumpulkan. Terima kasih sudah mengerjakan ujian dengan jujur."}
         </p>
 
         <dl className="mt-6 divide-y divide-[#EEF2F7] rounded-xl bg-[#F8FAFD] px-4 text-left">
