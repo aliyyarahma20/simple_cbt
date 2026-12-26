@@ -1,47 +1,51 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2 } from "lucide-react";
 
 import { SiswaLoading } from "@/components/siswa/SiswaStepLayout";
 import { clearSiswaSession, useSiswaGuard } from "@/lib/siswa-session";
-import { siswaExam, siswaQuestions } from "@/lib/siswa-mock";
+import { apiRequest } from "@/lib/api";
+
+type Hasil = {
+  subject: string;
+  type: string;
+  answered: number;
+  totalQuestions: number;
+  submittedAt: string | null;
+};
 
 export default function FinishedPage() {
   const router = useRouter();
   const session = useSiswaGuard("selesai");
 
+  const [hasil, setHasil] = useState<Hasil | null>(null);
+
+  useEffect(() => {
+    apiRequest<{ exam: Hasil }>("/api/siswa/ujian")
+      .then((data) => setHasil(data.exam))
+      .catch(() => {});
+  }, []);
+
   if (!session) return <SiswaLoading />;
-
-  const answeredCount = siswaQuestions.filter(
-    (item) => session.answers[item.id] !== undefined
-  ).length;
-
-  const submittedAt = session.finishedAt
-    ? new Intl.DateTimeFormat("id-ID", {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      }).format(new Date(session.finishedAt))
-    : "-";
 
   const rows = [
     { label: "Nama", value: session.name },
     { label: "Kelas", value: session.className },
     {
       label: "Ujian",
-      value: `${siswaExam.subject} - ${siswaExam.type}`,
+      value: hasil ? `${hasil.subject} - ${hasil.type}` : "-",
     },
     {
       label: "Soal terjawab",
-      value: `${answeredCount} dari ${siswaQuestions.length}`,
+      value: hasil ? `${hasil.answered} dari ${hasil.totalQuestions}` : "-",
     },
-    { label: "Dikumpulkan", value: submittedAt },
+    { label: "Dikumpulkan", value: hasil?.submittedAt ? `${hasil.submittedAt} WIB` : "-" },
   ];
 
   const handleBackToHome = () => {
+    fetch("/api/siswa/sesi", { method: "DELETE" }).catch(() => {});
     clearSiswaSession();
     router.replace("/");
   };
