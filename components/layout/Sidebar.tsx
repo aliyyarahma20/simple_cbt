@@ -1,6 +1,7 @@
 "use client";
 
-import { usePathname, useRouter } from "next/navigation";
+import { Suspense } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   ShieldCheck,
   Home,
@@ -36,7 +37,7 @@ const routes: Record<string, string> = {
   "Bank Soal": "/bank-soal",
   "Mata Pelajaran": "/data-master?tab=mapel",
   "Kelas & Jurusan": "/data-master?tab=kelas",
-  Guru: "/data-master?tab=guru",
+  "Manajemen Akun": "/pengguna",
 };
 
 const menuGroups: MenuGroup[] = [
@@ -55,8 +56,12 @@ const menuGroups: MenuGroup[] = [
     items: [
       { label: "Mata Pelajaran", icon: BookOpen },
       { label: "Kelas & Jurusan", icon: School },
-      { label: "Guru", icon: Users },
     ],
+  },
+  {
+    title: "Administrasi",
+    adminOnly: true,
+    items: [{ label: "Manajemen Akun", icon: Users }],
   },
   {
     title: "Akun",
@@ -68,7 +73,15 @@ const menuGroups: MenuGroup[] = [
   },
 ];
 
-export default function Sidebar({
+export default function Sidebar(props: SidebarProps) {
+  return (
+    <Suspense fallback={null}>
+      <SidebarContent {...props} />
+    </Suspense>
+  );
+}
+
+function SidebarContent({
   activePage,
   onNavigate,
   onLogout,
@@ -77,6 +90,8 @@ export default function Sidebar({
 }: SidebarProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const currentTab = searchParams.get("tab");
 
   // Hanya menyembunyikan menu. Hak akses tetap harus dijaga di server / RLS Supabase.
   const isAdmin = userRole.toUpperCase().includes("POKJA");
@@ -114,9 +129,8 @@ export default function Sidebar({
                   const active = href
                     ? hrefQuery
                       ? currentPath === hrefPath &&
-                        (typeof window !== "undefined"
-                          ? window.location.search === `?${hrefQuery}` ||
-                            (!window.location.search && hrefQuery === "tab=mapel")
+                        (currentTab
+                          ? `tab=${currentTab}` === hrefQuery
                           : hrefQuery === "tab=mapel")
                       : currentPath === hrefPath || currentPath.startsWith(`${hrefPath}/`)
                     : activePage === item.label;

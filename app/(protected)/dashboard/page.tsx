@@ -14,8 +14,10 @@ import {
   ChevronRight,
   PencilLine,
   Sparkles,
+  School,
 } from "lucide-react";
 
+import { useAuth } from "@/components/providers/AuthProvider";
 import StatusBadge from "@/components/shared/StatusBadge";
 
 // ==========================================
@@ -41,6 +43,27 @@ const quickActions = [
   { label: "Bank Soal", icon: Files, color: "blue" },
   { label: "Impor Massal", icon: Upload, color: "blue" },
   { label: "Hasil Ujian", icon: ChartNoAxesCombined, color: "orange" },
+];
+
+const pokjaShortcuts = [
+  {
+    label: "Mata Pelajaran",
+    href: "/data-master?tab=mapel",
+    icon: BookOpen,
+    color: "blue" as const,
+  },
+  {
+    label: "Kelas & Jurusan",
+    href: "/data-master?tab=kelas",
+    icon: School,
+    color: "blue" as const,
+  },
+  {
+    label: "Manajemen Akun",
+    href: "/pengguna",
+    icon: Users,
+    color: "orange" as const,
+  },
 ];
 
 // ==========================================
@@ -74,6 +97,13 @@ const getServerDate = () => "";
 
 export default function DashboardPage() {
   const router = useRouter();
+  const { user } = useAuth();
+  const mounted = useSyncExternalStore(
+    subscribe,
+    () => true,
+    () => false
+  );
+  const isPokja = mounted && user?.role === "POKJA";
   const [exams, setExams] = useState<Exam[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -204,6 +234,40 @@ export default function DashboardPage() {
           );
         })}
       </section>
+
+      {/* MENU KHUSUS POKJA (MOBILE) */}
+      {isPokja && (
+        <section className="mt-6 lg:hidden">
+          <div className="grid grid-cols-4 gap-2 sm:gap-5">
+            {pokjaShortcuts.map((item) => {
+              const Icon = item.icon;
+              const orange = item.color === "orange";
+
+              return (
+                <button
+                  key={item.label}
+                  onClick={() => router.push(item.href)}
+                  className="flex flex-col items-center gap-2 group"
+                >
+                  <div
+                    className={`w-[54px] h-[54px] sm:w-[64px] sm:h-[64px] rounded-[20px] flex items-center justify-center transition group-hover:scale-105 ${
+                      orange
+                        ? "bg-[#FFF1E4] text-[#E97829]"
+                        : "bg-[#EAF3FC] text-[#2677C7]"
+                    }`}
+                  >
+                    <Icon size={23} className="sm:w-7 sm:h-7" strokeWidth={1.8} />
+                  </div>
+
+                  <span className="text-[10px] sm:text-xs font-medium text-[#15395D] text-center leading-tight">
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* EXAM SCHEDULE */}
       <section className="mt-8 lg:mt-10">
