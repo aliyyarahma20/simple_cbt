@@ -203,311 +203,202 @@ const IconBig = ({ ok }: { ok: boolean }) => (
 );
 
 /* ───────────────────────── Komponen ───────────────────────── */
+const listCss = `
+.rv-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; font: inherit; cursor: pointer;
+  background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.rv-row > b { flex: none; min-width: 28px; }
+.rv-row > span.t { flex: 1; min-width: 0; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv-list, .rv-list > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; }
+.rv-tabs { display: flex; gap: 8px; padding-bottom: 10px; background: var(--bg); }
+
+.rv-head-in, .rv-bar-in, .rv-split { max-width: 1200px; margin: 0 auto; }
+.rv-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+
+@media (min-width: 900px) {
+  .rv-scroll { overflow: hidden; }
+  .rv-split { height: 100%; grid-template-rows: minmax(0, 1fr); }
+  .rv-split[data-two="true"] { grid-template-columns: 360px minmax(0, 1fr); }
+  .rv-side, .rv-main { min-height: 0; overflow-y: auto; }
+  .rv-idtoggle { display: none; }
+  .rv-tabs { position: sticky; top: 0; z-index: 2; }
+}
+@media (max-width: 899px) {
+  .rv-idbody[data-open="false"] { display: none; }
+}
+`;
+
 export default function PeriksaSoal({
   files,
   queue,
   marks,
   onMark,
   onClose,
-  identitasOptions = {
-    subjects: [],
-    classes: [],
-    teachers: [],
-  },
+  identitasOptions = { subjects: [], classes: [], teachers: [] },
   identitasValues,
   onIdentitasChange,
   skipIdentitas = false,
 }: Props) {
   const [pos, setPos] = useState(0);
-  const [cursor, setCursor] = useState(0);
-  const [onlyIssues, setOnlyIssues] = useState(false);
-  const [phase, setPhase] = useState<"identitas" | "review" | "filedone">(
-    skipIdentitas ? "review" : "identitas"
-  );
-  const navRef = useRef<HTMLDivElement>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<"catatan" | "semua" | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [idOpen, setIdOpen] = useState<boolean | null>(null);
 
   const fi = queue[pos];
   const file = files[fi];
   const all = file.butir ?? [];
   const issues = all.filter((i) => (i.peringatan?.length ?? 0) > 0);
-  const items = onlyIssues ? issues : all;
-  const idx = Math.min(cursor, Math.max(items.length - 1, 0));
-  const cur = items[idx];
+  const tab = view ?? (issues.length ? "catatan" : "semua");
+  const items = tab === "catatan" ? issues : all;
 
-  const markOf = (id: string) => marks[kunciItem(fi, id)];
-  const done = items.filter((i) => markOf(i.id)).length;
-  const okCount = items.filter((i) => markOf(i.id) === "ok").length;
-  const flagCount = items.filter((i) => markOf(i.id) === "flag").length;
-  const firstUnmarked = items.findIndex((i) => !markOf(i.id));
-  const lastFile = pos >= queue.length - 1;
-
-  function advance() {
-    if (idx < items.length - 1) setCursor(idx + 1);
-    else setPhase("filedone");
-  }
-
-  function setMark(v: Penanda) {
-    if (!cur) return;
-    onMark(kunciItem(fi, cur.id), v);
-    advance();
-  }
-
-  const identitas = identitasValues?.[fi] ?? {
+  const identitas: PilihanIdentitas = identitasValues[fi] ?? {
     subject_id: "",
     class_id: "",
     exam_type: "",
     teacher_id: "",
   };
-
-  const kosongWajib = [
+  const kosong = [
     !identitas.subject_id && "Mata pelajaran",
     !identitas.class_id && "Kelas",
     !identitas.exam_type && "Jenis ujian",
   ].filter(Boolean) as string[];
-  const idMark = marks[kunciIdentitas(fi)];
+  const showId = idOpen ?? kosong.length > 0;
 
-  function konfirmasiIdentitas(v: Penanda) {
-    onMark(kunciIdentitas(fi), v);
-    setCursor(0);
-    setPhase("review");
+  function pindah(next: number) {
+    setPos(next);
+    setView(null);
+    setOpenId(null);
+    setIdOpen(null);
   }
-
-  function nextFile() {
-    if (lastFile) {
-      onClose();
-      return;
-    }
-    setPos(pos + 1);
-    setCursor(0);
-    setPhase(skipIdentitas ? "review" : "identitas");
-  }
-
-  // Panah kiri/kanan untuk pindah butir
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (phase !== "review") return;
-      if (e.key === "ArrowRight") {
-        e.preventDefault();
-        if (idx < items.length - 1) setCursor(idx + 1);
-      }
-      if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        if (idx > 0) setCursor(idx - 1);
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [idx, items.length, phase]);
-
-  // Jaga navigator & konten selalu menampilkan butir aktif
-  useEffect(() => {
-    navRef.current
-      ?.querySelector('[data-cur="true"]')
-      ?.scrollIntoView({ inline: "center", block: "nearest" });
-    scrollRef.current?.scrollTo({ top: 0 });
-  }, [idx, pos, phase, onlyIssues]);
-
-  const pct = items.length ? Math.round((done / items.length) * 100) : 100;
 
   return (
-    <div className="rv" role="dialog" aria-modal="true" aria-label="Pemeriksaan soal">
-      <style>{css}</style>
+    <div className="rv" role="dialog" aria-modal="true" aria-label="Tinjau soal">
+      <style>{css + listCss}</style>
 
-      <header className="rv-head">
+      <header className="rv-head" style={{ paddingBottom: 14 }}>
         <div className="rv-head-in">
-          <button type="button" className="rv-x" aria-label="Tutup pemeriksaan" onClick={onClose}>
+          <button type="button" className="rv-x" aria-label="Tutup" onClick={onClose}>
             <IconX />
           </button>
           <div style={{ minWidth: 0 }}>
             <div className="rv-title">{file.file}</div>
-            <div className="rv-sub" aria-live="polite">
+            <div className="rv-sub">
               {queue.length > 1 ? `File ${pos + 1} dari ${queue.length} · ` : ""}
-              {phase === "identitas" ? "Cek identitas dulu" : `${done}/${items.length} diperiksa`}
+              {issues.length ? `${issues.length} butir perlu ditinjau` : "Tidak ada catatan soal"}
             </div>
           </div>
-        </div>
-        <div className="rv-prog" aria-hidden>
-          <i style={{ width: `${pct}%` }} />
         </div>
       </header>
 
-      <div className="rv-navwrap">
-        <div className="rv-nav" ref={navRef} role="tablist" aria-label="Daftar butir">
+      <div className="rv-scroll" key={fi}>
+        <div className="rv-split" data-two={!skipIdentitas}>
+          {/* KIRI: data ujian */}
           {!skipIdentitas && (
-            <button
-              type="button"
-              className="rv-dot"
-              data-cur={phase === "identitas"}
-              data-m={idMark ?? ""}
-              aria-label="Identitas ujian"
-              onClick={() => setPhase("identitas")}
-            >
-              ID
-            </button>
-          )}
-          {items.map((it, n) => (
-            <button
-              key={it.id}
-              type="button"
-              className="rv-dot"
-              data-cur={n === idx && phase === "review"}
-              data-m={markOf(it.id) ?? ""}
-              data-b={it.tipe === "bacaan"}
-              aria-label={it.tipe === "bacaan" ? "Bacaan" : `Soal ${it.no ?? n + 1}`}
-              onClick={() => {
-                setCursor(n);
-                setPhase("review");
-              }}
-            >
-              {it.tipe === "bacaan" ? "B" : it.no ?? n + 1}
-            </button>
-          ))}
-        </div>
-
-        {issues.length > 0 && (
-          <div className="rv-filter">
-            <button
-              type="button"
-              aria-pressed={onlyIssues}
-              onClick={() => {
-                setOnlyIssues(!onlyIssues);
-                setCursor(0);
-                setPhase("review");
-              }}
-            >
-              Hanya yang perlu dicek ({issues.length})
-            </button>
-            <span>{onlyIssues ? "Butir tanpa catatan dilewati" : ""}</span>
-          </div>
-        )}
-      </div>
-
-      <div className="rv-scroll" ref={scrollRef}>
-        <div className="rv-in">
-          {phase === "identitas" ? (
-            <Identitas
-              options={identitasOptions}
-              values={identitas}
-              detected={{
-                subject: files[fi]?.mapel,
-                className: files[fi]?.kelas,
-                teacher: files[fi]?.guru,
-              }}
-              onChange={(field, value) => onIdentitasChange(fi, field, value)}
-              kosong={kosongWajib}
-              mark={idMark}
-            />
-          ) : items.length === 0 ? (
-            <div className="rv-card rv-done">
-              <IconBig ok />
-              <h2>Tidak ada yang perlu dicek</h2>
-              <p>File ini tidak punya butir dengan catatan.</p>
-              <div className="rv-acts">
-                <button type="button" className="rv-b navy" onClick={nextFile}>
-                  {lastFile ? "Selesai" : "Lanjut ke file berikutnya"}
-                </button>
-              </div>
-            </div>
-          ) : phase === "filedone" ? (
-            <div className="rv-card rv-done">
-              <IconBig ok={flagCount === 0 && firstUnmarked === -1} />
-              <h2>{lastFile ? "Pemeriksaan selesai" : "File ini selesai diperiksa"}</h2>
-              <div className="rv-sum">
-                <div style={{ background: "#e3f6ea", color: "#15803d" }}>
-                  <b>{okCount}</b>
-                  <span>Benar</span>
-                </div>
-                <div style={{ background: "#fff0e1", color: "#b45309" }}>
-                  <b>{flagCount}</b>
-                  <span>Ditandai</span>
-                </div>
-                <div style={{ background: "#eef2f7", color: "#475569" }}>
-                  <b>{items.length - done}</b>
-                  <span>Belum</span>
-                </div>
-              </div>
-              {firstUnmarked !== -1 && (
-                <p>Masih ada {items.length - done} butir yang belum diperiksa.</p>
-              )}
-              <div className="rv-acts">
-                {firstUnmarked !== -1 && (
-                  <button
-                    type="button"
-                    className="rv-b orange"
-                    onClick={() => {
-                      setCursor(firstUnmarked);
-                      setPhase("review");
-                    }}
-                  >
-                    Periksa yang belum
-                  </button>
-                )}
-                <button type="button" className="rv-b navy" onClick={nextFile}>
-                  {lastFile ? "Selesai" : "Lanjut ke file berikutnya"}
-                </button>
-                <button
-                  type="button"
-                  className="rv-b line"
-                  onClick={() => {
-                    setCursor(items.length - 1);
-                    setPhase("review");
-                  }}
-                >
-                  Kembali ke butir terakhir
-                </button>
-              </div>
-            </div>
-          ) : (
-            cur && <Butir item={cur} mark={markOf(cur.id)} />
-          )}
-        </div>
-      </div>
-
-      {phase === "identitas" && (
-        <div className="rv-bar">
-          <div className="rv-bar-in">
-            {kosongWajib.length > 0 ? (
+            <aside className="rv-side">
               <button
                 type="button"
-                className="rv-b flag"
-                style={{ flex: 1 }}
-                onClick={() => konfirmasiIdentitas("flag")}
+                className="rv-row rv-idtoggle"
+                aria-expanded={showId}
+                onClick={() => setIdOpen(!showId)}
+                style={{ marginBottom: 8 }}
               >
-                <IconFlag /> Tandai bermasalah, lanjut ke soal
+                <b>Data ujian</b>
+                <span className="t" />
+                <span className={`rv-chip ${kosong.length ? "flag" : "ok"}`}>
+                  {kosong.length ? `${kosong.length} belum diisi` : "Lengkap"}
+                </span>
+                <span>{showId ? "▴" : "▾"}</span>
               </button>
-            ) : (
-              <button type="button" className="rv-b okb" onClick={() => konfirmasiIdentitas("ok")}>
-                <IconCheck /> Identitas benar, lanjut ke soal
-              </button>
-            )}
-          </div>
-        </div>
-      )}
 
-      {items.length > 0 && phase === "review" && (
-        <div className="rv-bar">
-          <div className="rv-bar-in">
-            <button
-              type="button"
-              className="rv-b prev"
-              aria-label="Sebelumnya"
-              disabled={idx === 0}
-              onClick={() => setCursor(idx - 1)}
-            >
-              <IconLeft />
-            </button>
-            {cur?.tipe === "soal" && (
-              <button type="button" className="rv-b flag" onClick={() => setMark("flag")}>
-                <IconFlag /> Tandai
-              </button>
+              <div className="rv-idbody" data-open={showId}>
+                <Identitas
+                  options={identitasOptions}
+                  values={identitas}
+                  detected={{ subject: file.mapel, className: file.kelas, teacher: file.guru }}
+                  onChange={(field, value) => {
+                    setIdOpen(true);
+                    onIdentitasChange(fi, field, value);
+                  }}
+                  kosong={kosong}
+                />
+              </div>
+            </aside>
+          )}
+
+          {/* KANAN: daftar soal */}
+          <section className="rv-main">
+            <div className="rv-tabs">
+              {([["catatan", `Perlu ditinjau (${issues.length})`], ["semua", `Semua (${all.length})`]] as const).map(
+                ([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`rv-b ${tab === key ? "navy" : "line"}`}
+                    onClick={() => setView(key)}
+                  >
+                    {label}
+                  </button>
+                )
+              )}
+            </div>
+
+            {items.length === 0 && (
+              <div className="rv-card rv-done">
+                <IconBig ok />
+                <h2>Tidak ada catatan soal</h2>
+                <p>Buka tab Semua kalau tetap ingin melihat isinya.</p>
+              </div>
             )}
-            <button type="button" className="rv-b okb" onClick={() => setMark("ok")}>
-              <IconCheck /> {cur?.tipe === "bacaan" ? "Bacaan benar" : "Sudah benar"}
-            </button>
-          </div>
+
+            <div className="rv-list">
+              {items.map((it) => {
+                const key = kunciItem(fi, it.id);
+                const open = openId === it.id;
+                const flagged = marks[key] === "flag";
+
+                return (
+                  <div key={it.id}>
+                    <button type="button" className="rv-row" aria-expanded={open} onClick={() => setOpenId(open ? null : it.id)}>
+                      <b>{it.tipe === "bacaan" ? "B" : it.no}</b>
+                      <span className="t">
+                        <MathText text={it.teks || "(teks kosong)"} rumus={it.rumus} />
+                      </span>
+                      {!!it.peringatan?.length && <span className="rv-chip warn">{it.peringatan.length} catatan</span>}
+                      {flagged && <span className="rv-chip flag">Ditandai</span>}
+                      <span>{open ? "▴" : "▾"}</span>
+                    </button>
+
+                    {open && (
+                      <>
+                        <Butir item={it} mark={marks[key]} />
+                        <button type="button" className="rv-b flag" onClick={() => onMark(key, flagged ? null : "flag")}>
+                          <IconFlag /> {flagged ? "Hapus tanda" : "Beri tanda"}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
         </div>
-      )}
+      </div>
+
+      <div className="rv-bar">
+        <div className="rv-bar-in">
+          {pos > 0 && (
+            <button type="button" className="rv-b line" onClick={() => pindah(pos - 1)}>
+              File sebelumnya
+            </button>
+          )}
+          <button
+            type="button"
+            className="rv-b okb"
+            onClick={() => (pos < queue.length - 1 ? pindah(pos + 1) : onClose())}
+          >
+            {pos < queue.length - 1 ? "File berikutnya" : "Selesai meninjau"}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -585,8 +476,8 @@ function Butir({ item, mark }: { item: ItemPeriksa; mark?: Penanda }) {
         {!isBacaan && item.bacaan_no !== undefined && (
           <span className="rv-chip">terkait bacaan no. {item.bacaan_no}</span>
         )}
-        {mark === "ok" && <span className="rv-chip ok">Sudah benar</span>}
-        {mark === "flag" && <span className="rv-chip flag">Ditandai</span>}
+        {mark === "ok" && <span className="rv-chip ok">Sesuai</span>}
+        {mark === "flag" && <span className="rv-chip flag">Diberi tanda</span>}
       </div>
 
       <p className={isBacaan ? "rv-teks rv-justify" : "rv-teks"}>
@@ -631,7 +522,7 @@ function Butir({ item, mark }: { item: ItemPeriksa; mark?: Penanda }) {
 
       {item.peringatan && item.peringatan.length > 0 && (
         <div className="rv-warn">
-          <b>Perlu dicek</b>
+          <b> Catatan :</b>
           <ul>
             {item.peringatan.map((w, i) => (
               <li key={i}>{w}</li>
@@ -901,8 +792,8 @@ function Identitas({
     <article className="rv-card">
       <div className="rv-top">
         <span className="rv-no">Identitas ujian</span>
-        {mark === "ok" && <span className="rv-chip ok">Sudah benar</span>}
-        {mark === "flag" && <span className="rv-chip flag">Ditandai</span>}
+        {mark === "ok" && <span className="rv-chip ok">Sesuai</span>}
+        {mark === "flag" && <span className="rv-chip flag">Diberi tanda</span>}
       </div>
 
       <p style={{ margin: "0 0 18px", fontSize: 13.5, color: "var(--muted)", lineHeight: 1.55 }}>
@@ -966,16 +857,12 @@ function Identitas({
 
       {kosong.length > 0 && (
         <div className="rv-warn">
-          <b>Identitas belum lengkap</b>
+          <b>Data ujian belum lengkap</b>
           <p style={{ margin: "4px 0 0" }}>
             Silakan pilih {kosong.join(", ")} sebelum melanjutkan.
           </p>
         </div>
       )}
-
-      <p style={{ margin: "16px 0 0", fontSize: 12, color: "var(--muted)" }}>
-        * Wajib diisi. Guru pengampu bersifat opsional.
-      </p>
     </article>
   );
 }

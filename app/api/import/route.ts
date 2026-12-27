@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import type { PilihanIdentitas } from "@/app/import/periksa-soal";
+import { hitungLevel } from "@/lib/import/level";
 
 import { getPool } from "@/lib/db";
 import {
@@ -248,8 +249,9 @@ export async function POST(request: Request) {
       }
     }
 
-    // 8. Ambil daftar guru dari MySQL.
+    // 8. Ambil daftar guru, mapel, dan kelas.
     const guruMap = await daftarGuru();
+    const identitas = await daftarIdentitas();
 
     // 9. Jalankan parser.
     const hasilParser = await panggilParser(file, {
@@ -257,11 +259,12 @@ export async function POST(request: Request) {
       uploaderId: user.id,
       guruMap,
       lengkap: true,
+      subjects: identitas.subjects,
+      classes: identitas.classes,
     });
 
     // 10. Jika preview, jangan simpan ke database.
     if (dryRun) {
-      const identitas = await daftarIdentitas();
 
       return NextResponse.json({
         dryRun: true,
@@ -276,14 +279,20 @@ export async function POST(request: Request) {
     // 11. Simpan hasil parser.
     const hasil = [];
 
-    for (const parsedFile of hasilParser.files) {
-      if (!hanya.includes(parsedFile.level)) {
+    for (const [i, parsedFile] of hasilParser.files.entries()) {
+      const level = hitungLevel(
+        parsedFile.level,
+        [...(parsedFile.errors ?? []), ...(parsedFile.warnings ?? [])],
+        identitasValues[i],
+        Boolean(targetExamId)
+      );
+
+      if (!hanya.includes(level)) {
         hasil.push({
           file: parsedFile.file,
           status: "DILEWATI" as const,
-          alasan: `Level ${parsedFile.level} tidak termasuk pilihan penyimpanan.`,
+          alasan: `Level ${level} tidak termasuk pilihan penyimpanan.`,
         });
-
         continue;
       }
 
@@ -293,7 +302,7 @@ export async function POST(request: Request) {
           user.id,
           user.role,
           guruMap,
-          identitasValues[hasilParser.files.indexOf(parsedFile)],
+          identitasValues[i],
           targetExamId
         )
       );

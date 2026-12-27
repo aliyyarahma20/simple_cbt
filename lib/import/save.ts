@@ -287,27 +287,11 @@ export async function simpanSatu(
   const passageFiles = rows.passage_files ?? [];
 
   if (!isAppendMode) {
-    // Validasi identitas dari pilihan pengguna.
-    if (
-      !identitas?.subject_id ||
-      !identitas?.class_id ||
-      !identitas?.exam_type
-    ) {
-      return {
-        file: f.file,
-        status: "DITOLAK",
-        alasan: "Mata pelajaran, kelas, dan jenis ujian wajib dipilih.",
-      };
-    }
+    // Identitas kosong tidak menggagalkan import, diisi default.
+    const jenis =
+      identitas?.exam_type || (role === "GURU" ? "DAILY" : "OTHER");
 
-    const jenisUjianValid = new Set([
-      "UTS",
-      "UAS",
-      "DAILY",
-      "OTHER",
-    ]);
-
-    if (!jenisUjianValid.has(identitas.exam_type)) {
+    if (!["UTS", "UAS", "DAILY", "OTHER"].includes(jenis)) {
       return {
         file: f.file,
         status: "DITOLAK",
@@ -315,11 +299,11 @@ export async function simpanSatu(
       };
     }
 
-    // Terapkan identitas pilihan pengguna.
-    exam.subject_id = identitas.subject_id;
-    exam.class_id = identitas.class_id;
-    exam.teacher_id = identitas.teacher_id || null;
-    exam.exam_type = identitas.exam_type;
+    exam.subject_id = identitas?.subject_id || null;
+    exam.class_id = identitas?.class_id || null;
+    exam.teacher_id = identitas?.teacher_id || null;
+    exam.exam_type = jenis;
+    exam.duration_minutes = exam.duration_minutes || 90;
   }
 
   // Validasi bacaan.
@@ -369,7 +353,7 @@ export async function simpanSatu(
       };
     }
 
-    exam.created_by = uploaderId;
+    exam.created_by =role === "POKJA" ? identitas?.teacher_id || uploaderId : uploaderId;
   }
 
   // Identitas uploader berasal dari session terverifikasi.

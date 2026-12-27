@@ -642,21 +642,11 @@ ENUM = {
     "file_type_doc": {"docx": "DOCX", "xlsx": "XLSX"},
     "file_type_img": "IMAGE",
     "exam_type": {
-        "PAS": "PAS",
-        "UAS": "PAS",
-
-        "PTS": "PTS",
-        "UTS": "PTS",
-
-        "ULANGAN HARIAN": "DAILY",
-        "UH": "DAILY",
-        "KUIS": "DAILY",
-        "QUIZ": "DAILY",
-        "DAILY": "DAILY",
-
-        "LAINNYA": "OTHER",
-        "OTHER": "OTHER"
-    }
+    "PAS": "UAS", "UAS": "UAS",
+    "PTS": "UTS", "UTS": "UTS",
+    "KUIS": "DAILY", "DAILY": "DAILY",
+    "OTHER": "OTHER",
+}
 }
 MODE_DB_BARU = False   # False = hanya kolom yang SUDAH ADA di DB; True = ikut kolom usulan (subject_id, review_level, dst.)
 
@@ -787,6 +777,36 @@ def deteksi_jenis(teks):
         if any(f" {norm(a)} " in t for a in aliases): return nama, 1.0
     return None, 0.0
 
+ALIAS_BAWAAN = SUBJECT_ALIASES
+
+def pakai_mapel_db(subjects):
+    """Nama mapel mengikuti database, singkatan tetap dari kamus bawaan."""
+    global SUBJECT_ALIASES
+    if not subjects:
+        SUBJECT_ALIASES = ALIAS_BAWAAN
+        return
+    kamus = {}
+    for s in subjects:
+        alias = {norm(s["name"])}
+        if s.get("code"):
+            alias.add(norm(s["code"]))
+        for utama, daftar in ALIAS_BAWAAN.items():
+            grup = {norm(a) for a in [utama, *daftar]}
+            if norm(s["name"]) in grup:
+                alias |= grup
+        kamus[s["name"]] = list(alias)
+    SUBJECT_ALIASES = kamus
+
+def cocokkan_kelas_db(hasil, classes):
+    """'X AV' -> 'X KEJURUAN AV' kalau hanya satu kelas yang cocok."""
+    kata = norm(hasil).split()
+    if len(kata) < 2:
+        return None
+    cocok = [c for c in classes
+             if norm(c["grade"]) == kata[0]
+             and all(k in norm(c["name"]).split() for k in kata[1:])]
+    return f'{cocok[0]["grade"]} {cocok[0]["name"]}' if len(cocok) == 1 else None
+
 # ================= PEMILIK UJIAN (GURU) =================
 MODE_UPLOAD  = "POKJA"          # "POKJA" = upload atas nama guru lain | "GURU" = guru upload untuk dirinya sendiri
 UUID_LOGIN   = "<UUID_AKUN_LOGIN>"   # akun yang sedang upload (POKJA atau guru) -> import_batches.uploaded_by
@@ -858,8 +878,8 @@ def deteksi_metadata(rel, info):
     return meta, warn
 
 def tentukan_level(n_soal, errs, meta, warn):
-    if n_soal == 0: return "RED"
-    if errs or warn or any(m["conf"] < 0.9 for m in meta.values()): return "YELLOW"
+    if n_soal == 0 or errs: return "RED"   # soal bermasalah: tidak bisa disimpan
+    if warn or any(m["conf"] < 0.9 for m in meta.values()): return "YELLOW"
     return "GREEN"
 
 def to_rows(paket, meta, info, level, warn, job_id, uploaded_by="<UUID_AKUN_LOGIN>", owner=None):
@@ -876,7 +896,7 @@ def to_rows(paket, meta, info, level, warn, job_id, uploaded_by="<UUID_AKUN_LOGI
 
     exam = {"id": exam_id, "title": judul,
             "description": f"Mapel: {mp or '-'} ({SUBJECT_KATEGORI.get(mp, '-')}); Kelas: {kl or '-'}; TA: {info.get('tahun_ajaran', '-')} {info.get('semester', '')}; Sumber: {paket['sumber']}",
-            "exam_type": ENUM["exam_type"].get(jn), "start_at": None, "end_at": None,
+            "exam_type": ENUM["exam_type"].get(jn, "OTHER"), "start_at": None, "end_at": None,
             "duration_minutes": dur, "status": ENUM["exam_status"], "created_by": owner or "<PILIH_GURU_PEMILIK>"}
     batch = {"id": batch_id, "exam_id": exam_id, "uploaded_by": uploaded_by, "file_name": base,
              "file_type": ENUM["file_type_doc"].get(ext), "storage_path": f"imports/{batch_id}/{base}",
@@ -1006,7 +1026,7 @@ def ringkasan_soal(data):
 
 # ================= PROSES SATU FILE =================
 def proses_file(path, rel, daftar_guru, mode="POKJA", uploader_id="<UUID_AKUN_LOGIN>",
-                img_dir=None, job_id=None, sertakan_rows=True, sertakan_gambar=True):
+                img_dir=None, job_id=None, sertakan_rows=True, sertakan_gambar=True, subjects=None, classes=None):
     """Baca satu file soal -> hasil deteksi, validasi, level (GREEN/YELLOW/RED), dan baris tabel (dry-run)."""
     img_dir = img_dir or tempfile.mkdtemp(prefix="img_"); os.makedirs(img_dir, exist_ok=True)
     job_id = job_id or str(uuid.uuid4())
@@ -1019,7 +1039,13 @@ def proses_file(path, rel, daftar_guru, mode="POKJA", uploader_id="<UUID_AKUN_LO
         hasil["errors"] = [f"Gagal dibaca: {type(e).__name__}: {e}"]
         return hasil
 
+    pakai_mapel_db(subjects)
     meta, warn = deteksi_metadata(rel, info)
+    if classes and meta["kelas"]["nilai"]:
+        kelas = cocokkan_kelas_db(meta["kelas"]["nilai"], classes)
+        if kelas:
+            meta["kelas"].update(nilai=kelas, conf=1.0)
+            
     warn = warn + list(parse_warn)
     if str(mode).upper() == "GURU":
         owner = uploader_id

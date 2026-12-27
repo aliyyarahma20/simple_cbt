@@ -14,7 +14,7 @@ type Berkas = {
 
 type Opsi = {
   subjects: { id: string; name: string; code: string | null }[];
-  classes: { id: string; name: string }[];
+  classes: { id: string; name: string; grade: string }[];
   teachers: { id: string; full_name: string }[];
 };
 
@@ -46,7 +46,7 @@ export function isiOtomatis(files: Berkas[], options: Opsi, prev: Record<number,
     const old = prev[i];
     next[i] = {
       subject_id: old?.subject_id || cari(options.subjects, f.mapel, (s) => [s.name, s.code]),
-      class_id: old?.class_id || cari(options.classes, f.kelas, (c) => [c.name]),
+      class_id: old?.class_id || cari(options.classes, f.kelas, (c) => [c.name, `${c.grade} ${c.name}`]),
       exam_type: old?.exam_type || JENIS[f.jenis?.toUpperCase() ?? ""] || "",
       teacher_id: old?.teacher_id || cari(options.teachers, f.guru, (t) => [t.full_name]),
     };

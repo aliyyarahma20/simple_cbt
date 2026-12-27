@@ -33,6 +33,13 @@ def _guru(guru_list: str) -> dict:
     except Exception:
         raise HTTPException(400, 'guru_list harus JSON objek {"Nama Guru": "uuid"}')
 
+def _daftar(teks: str) -> list:
+    try:
+        d = json.loads(teks or "[]")
+        assert isinstance(d, list)
+        return d
+    except Exception:
+        raise HTTPException(400, "subjects/classes harus JSON array")
 
 @app.get("/health")
 def health():
@@ -41,7 +48,7 @@ def health():
 
 @app.post("/parse")
 def parse(file: UploadFile = File(...), mode: str = Form("POKJA"), uploader_id: str = Form("<UUID_AKUN_LOGIN>"),
-          guru_list: str = Form("{}"), include_rows: bool = Form(True), include_images: bool = Form(True),
+          guru_list: str = Form("{}"), include_rows: bool = Form(True), include_images: bool = Form(True), subjects: str = Form("[]"), classes: str = Form("[]"),
           x_api_key: Optional[str] = Header(default=None)):
     """Satu file .docx/.xlsx. Gambar lewat kolom nama file hanya bisa dipakai di /parse-batch (ZIP)."""
     _cek_key(x_api_key)
@@ -53,12 +60,12 @@ def parse(file: UploadFile = File(...), mode: str = Form("POKJA"), uploader_id: 
         path = os.path.join(d, nama)
         with open(path, "wb") as f: f.write(isi)
         return core.proses_file(path, nama, gurus, mode, uploader_id, img_dir=os.path.join(d, "_img"),
-                                sertakan_rows=include_rows, sertakan_gambar=include_images)
+                                sertakan_rows=include_rows, sertakan_gambar=include_images, subjects=_daftar(subjects), classes=_daftar(classes))
 
 
 @app.post("/parse-batch")
 def parse_batch(file: UploadFile = File(...), mode: str = Form("POKJA"), uploader_id: str = Form("<UUID_AKUN_LOGIN>"),
-                guru_list: str = Form("{}"), include_rows: bool = Form(True), include_images: bool = Form(True),
+                guru_list: str = Form("{}"), include_rows: bool = Form(True), include_images: bool = Form(True), subjects: str = Form("[]"), classes: str = Form("[]"),
                 x_api_key: Optional[str] = Header(default=None)):
     """Satu ZIP berisi banyak file (boleh berfolder). Nama folder ikut dipakai untuk mendeteksi guru, mapel, kelas."""
     _cek_key(x_api_key)
@@ -87,7 +94,8 @@ def parse_batch(file: UploadFile = File(...), mode: str = Form("POKJA"), uploade
                         img_dir=os.path.join(d, "_img", uuid.uuid4().hex),
                         job_id=job_id,
                         sertakan_rows=include_rows,
-                        sertakan_gambar=include_images
+                        sertakan_gambar=include_images,
+                        subjects=_daftar(subjects), classes=_daftar(classes)
                     ))
         except zipfile.BadZipFile:
             raise HTTPException(400, "ZIP rusak")

@@ -7,6 +7,8 @@ interface Opsi {
   uploaderId: string;
   guruMap: Record<string, string>;
   lengkap: boolean;
+  subjects?: { name: string; code: string | null }[];
+  classes?: { name: string; grade: string }[];
 }
 
 export async function panggilParser(
@@ -20,6 +22,8 @@ export async function panggilParser(
   form.append("mode", opsi.mode);
   form.append("uploader_id", opsi.uploaderId);
   form.append("guru_list", JSON.stringify(opsi.guruMap));
+  form.append("subjects", JSON.stringify(opsi.subjects ?? []));
+  form.append("classes", JSON.stringify(opsi.classes ?? []));
   form.append("include_rows", String(opsi.lengkap));
   form.append("include_images", String(opsi.lengkap));
 

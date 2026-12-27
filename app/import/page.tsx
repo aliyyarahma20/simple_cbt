@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { HasilSimpan, PratinjauFile } from "@/lib/import/types";
 import { isiOtomatis } from "@/lib/import/cocokan";
+import { hitungLevel, catatanSoal } from "@/lib/import/level";
 
 import PeriksaSoal, {
   type IdentitasPerFile,
@@ -75,9 +76,9 @@ const LEVEL: Record<
   Level,
   { label: string; hint: string; fg: string; bg: string }
 > = {
-  GREEN: { label: "Siap", hint: "Bisa langsung disimpan", fg: "#15803d", bg: "#e3f6ea" },
-  YELLOW: { label: "Perlu dicek", hint: "Ada catatan, periksa dulu", fg: "#b45309", bg: "#fff0e1" },
-  RED: { label: "Bermasalah", hint: "Tidak bisa disimpan", fg: "#b91c1c", bg: "#fde8e8" },
+  GREEN: { label: "Siap disimpan", hint: "Bisa langsung disimpan", fg: "#15803d", bg: "#e3f6ea" },
+  YELLOW: { label: "Perlu ditinjau", hint: "Bisa disimpan, tapi cek dulu", fg: "#b45309", bg: "#fff0e1" },
+  RED: { label: "Perlu diperbaiki", hint: "Perbaiki file, lalu unggah ulang", fg: "#b91c1c", bg: "#fde8e8" },
 };
 
 const css = `
@@ -443,18 +444,33 @@ function ImportPageContent() {
     }
   }
 
-  const greenCount = preview?.ringkasan.GREEN ?? 0;
-  const yellowCount = preview?.ringkasan.YELLOW ?? 0;
+  const tampil = (preview?.files ?? []).map((f, i) => {
+    const v = identitasValues[i];
+    const level = hitungLevel(f.level as Level, f.catatan, v, Boolean(targetExamId));
+
+    return {
+      ...f,
+      level,
+      catatan: level === "GREEN" ? catatanSoal(f.catatan) : f.catatan,
+      mapel: identitasOptions.subjects.find((s) => s.id === v?.subject_id)?.name ?? f.mapel,
+      kelas: identitasOptions.classes.find((c) => c.id === v?.class_id)?.name ?? f.kelas,
+      jenis: v?.exam_type || f.jenis,
+      guru: identitasOptions.teachers.find((t) => t.id === v?.teacher_id)?.full_name ?? f.guru,
+    };
+  });
+
+  const greenCount = tampil.filter((f) => f.level === "GREEN").length;
+  const yellowCount = tampil.filter((f) => f.level === "YELLOW").length;
   const showBar = !!preview && !results;
   const isZip = !!file && file.name.toLowerCase().endsWith(".zip");
 
   // Antrean "perlu dicek": YELLOW dulu, lalu RED. GREEN dilewati.
-  const antreanBermasalah = (preview?.files ?? [])
+  const antreanBermasalah = (tampil)
     .map((f, i) => ({ f, i }))
     .filter(({ f }) => f.level !== "GREEN" && punyaButir(f))
     .sort((a, b) => (a.f.level === "YELLOW" ? 0 : 1) - (b.f.level === "YELLOW" ? 0 : 1))
     .map(({ i }) => i);
-  const antreanSemua = (preview?.files ?? [])
+  const antreanSemua = (tampil)
     .map((f, i) => ({ f, i }))
     .filter(({ f }) => punyaButir(f))
     .map(({ i }) => i);
@@ -488,7 +504,7 @@ function ImportPageContent() {
             <p className="imp-sub">
               {targetExamId
                 ? "Soal akan ditambahkan ke ujian yang sedang dikelola"
-                : "Tambah banyak soal sekaligus dari file"}
+                : "Masukkan banyak soal sekaligus dari file"}
             </p>
           </div>
         </div>
@@ -511,7 +527,7 @@ function ImportPageContent() {
         <section className="imp-card">
           <h2 className="imp-h2">Pilih file soal</h2>
           <p className="imp-p">
-            Unggah satu file. Sistem akan memeriksa isinya dulu sebelum disimpan.
+            Unggah satu file. Isi file akan dibaca terlebih dahulu, belum langsung disimpan.
           </p>
 
           <input
@@ -572,7 +588,7 @@ function ImportPageContent() {
             disabled={busy || !file}
             onClick={() => submitImport(true)}
           >
-            {busy ? "Memproses..." : isZip ? "Periksa isi ZIP" : "Periksa file"}
+            {busy ? "Memproses..." : isZip ? "Baca isi ZIP" : "Baca file"}
           </button>
         </section>
 
@@ -589,11 +605,7 @@ function ImportPageContent() {
         {preview && (
           <>
             <section className="imp-card">
-              <h2 className="imp-h2">Hasil pemeriksaan</h2>
-              <p className="imp-mode">
-                Mode pengguna: <strong>{preview.mode}</strong>
-              </p>
-
+              <h2 className="imp-h2">Hasil pembacaan file</h2>
               <div className="imp-stats">
                 {(["GREEN", "YELLOW", "RED"] as const).map((level) => (
                   <div
@@ -601,7 +613,7 @@ function ImportPageContent() {
                     className="imp-stat"
                     style={{ background: LEVEL[level].bg, color: LEVEL[level].fg }}
                   >
-                    <b>{preview.ringkasan[level]}</b>
+                    <b>{tampil.filter((f) => f.level === level).length}</b>
                     <span>{LEVEL[level].label}</span>
                   </div>
                 ))}
@@ -609,7 +621,7 @@ function ImportPageContent() {
             </section>
 
             <section className="imp-card">
-              <h2 className="imp-h2">Periksa soal satu per satu</h2>
+              <h2 className="imp-h2">Tinjau soal</h2>
               {antreanSemua.length === 0 ? (
                 <p className="imp-p">
                   Detail soal belum dikirim oleh server, jadi pemeriksaan per soal
@@ -619,7 +631,7 @@ function ImportPageContent() {
                 <>
                   <p className="imp-p">
                     {antreanBermasalah.length > 0
-                      ? `${antreanBermasalah.length} file punya catatan. Mulai dari yang perlu dicek dulu, file yang siap bisa dilewati.`
+                      ? `${antreanBermasalah.length} file punya catatan. Mulai dari yang perlu ditinjau dulu, file yang siap bisa dilewati.`
                       : "Semua file siap. Kamu tetap bisa memeriksa isinya."}
                   </p>
                   <div className="imp-acts">
@@ -629,7 +641,7 @@ function ImportPageContent() {
                         className="imp-btn orange"
                         onClick={() => setQueue(antreanBermasalah)}
                       >
-                        Periksa yang perlu dicek ({antreanBermasalah.length} file)
+                        Tinjau yang memiliki catatan ({antreanBermasalah.length} file)
                       </button>
                     )}
                     <button
@@ -644,9 +656,9 @@ function ImportPageContent() {
               )}
             </section>
 
-            <p className="imp-list-title">{preview.files.length} file diperiksa</p>
+            <p className="imp-list-title">{preview.files.length} file dibaca</p>
 
-            {preview.files.map((item, index) => {
+            {tampil.map((item, index) => {
               const lv = LEVEL[item.level as Level];
               return (
                 <article key={`${item.file}-${index}`} className="imp-card imp-file">
@@ -671,7 +683,7 @@ function ImportPageContent() {
                   <div className="imp-meta">
                     <Info label="Mata pelajaran" value={item.mapel} />
                     <Info label="Kelas" value={item.kelas} />
-                    <Info label="Jenis ujian" value={item.jenis} />
+                    <Info label="Jenis ujian" value={item.jenis === "DAILY" ? "Ulangan Harian" : item.jenis === "OTHER" ? "Lainnya" : item.jenis} />
                     <Info label="Guru" value={item.guru} />
                   </div>
 
@@ -687,7 +699,7 @@ function ImportPageContent() {
                         {progres(index).sudah > 0 ? "Lanjut periksa" : "Periksa soal"}
                       </button>
                       <span className="imp-chip neutral">
-                        {progres(index).sudah}/{progres(index).total} diperiksa
+                        {item.butir?.filter((b) => b.peringatan?.length).length ?? 0} butir bercatatan
                       </span>
                     </div>
                   )}
@@ -791,7 +803,7 @@ function ImportPageContent() {
               disabled={busy || greenCount === 0}
               onClick={() => submitImport(false, "GREEN")}
             >
-              Simpan yang siap ({greenCount})
+              Simpan ({greenCount}) file siap
             </button>
             <button
               type="button"
@@ -799,13 +811,13 @@ function ImportPageContent() {
               disabled={busy || greenCount + yellowCount === 0}
               onClick={() => submitImport(false, "GREEN_YELLOW")}
             >
-              Simpan + perlu dicek ({greenCount + yellowCount})
+              Simpan semua yang bisa ({greenCount + yellowCount})
             </button>
           </div>
           <p className="imp-bar-note">
             {jumlahDitandai > 0
               ? `${jumlahDitandai} soal kamu tandai. Tanda ini belum memengaruhi penyimpanan.`
-              : "File diperiksa ulang otomatis sebelum disimpan."}
+              : "File berstatus 'Perlu diperbaiki' tidak ikut disimpan."}
           </p>
         </div>
       )}
