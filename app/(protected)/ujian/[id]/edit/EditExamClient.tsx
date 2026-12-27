@@ -1,7 +1,7 @@
-
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import QuestionCard, { type Question } from "./QuestionsCard";
 import BacaanForm from "./BacaanForm";
@@ -9,8 +9,6 @@ import BacaanForm from "./BacaanForm";
 import {
   ArrowLeft,
   BookOpen,
-  CalendarDays,
-  Clock3,
   FileText,
   ShieldCheck,
   Save,
@@ -21,9 +19,9 @@ import {
   Clipboard,
   MousePointerClick,
   Info,
-  Plus,
-  Trash2,
   Settings2,
+  Upload,
+  Lock,
 } from "lucide-react";
 import MathText from "./MathText";
 
@@ -32,6 +30,7 @@ type TabType = "informasi" | "soal" | "exam-lock";
 
 type EditExamClientProps = {
   id: string;
+  initialTab?: TabType;
 };
 
 type MonitoringSettings = {
@@ -43,16 +42,70 @@ type MonitoringSettings = {
 };
 
 const initialExam = {
-  subject: "",
+  subjectId: "",
+  subjectName: "",
+  classId: "",
   className: "",
+  teacherId: "",
+  teacherName: "",
   type: "",
   date: "",
   startTime: "",
   endTime: "",
   duration: 0,
   description: "",
-  classId: "",
 };
+
+function calculateEndTime(
+  startTime: string,
+  durationMinutes: number
+): { time: string; nextDay: boolean } {
+  if (
+    !startTime ||
+    !Number.isInteger(durationMinutes) ||
+    durationMinutes < 1
+  ) {
+    return { time: "", nextDay: false };
+  }
+
+  const [hourStr, minuteStr] = startTime.split(":");
+  const hours = Number(hourStr);
+  const minutes = Number(minuteStr);
+
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) {
+    return { time: "", nextDay: false };
+  }
+
+  const totalMinutes = hours * 60 + minutes + durationMinutes;
+  const endHours = Math.floor(totalMinutes / 60) % 24;
+  const endMinutes = totalMinutes % 60;
+
+  return {
+    time: `${String(endHours).padStart(2, "0")}:${String(endMinutes).padStart(2, "0")}`,
+    nextDay: totalMinutes >= 1440,
+  };
+}
+
+function isExamInfoComplete(data: {
+  subjectId: string;
+  classId: string;
+  type: string;
+  date: string;
+  startTime: string;
+  duration: number;
+  description: string;
+}) {
+  return Boolean(
+    data.subjectId &&
+      data.classId &&
+      data.type &&
+      data.date &&
+      data.startTime &&
+      Number.isInteger(data.duration) &&
+      data.duration >= 1 &&
+      data.description.trim()
+  );
+}
 
 const monitoringOptions = [
   {
@@ -87,14 +140,17 @@ const monitoringOptions = [
   },
 ];
 
-export default function EditExamClient({ id }: EditExamClientProps) {
+export default function EditExamClient({
+  id,
+  initialTab = "informasi",
+}: EditExamClientProps) {
 
   const [reload, setReload] = useState(0);
   const [addPassage, setAddPassage] = useState(false);
 
   const router = useRouter();
 
-  const [activeTab, setActiveTab] = useState<TabType>("informasi");
+  const [activeTab, setActiveTab] = useState<TabType>(initialTab);
 
   const [exam, setExam] = useState(initialExam);
 
@@ -114,10 +170,14 @@ export default function EditExamClient({ id }: EditExamClientProps) {
 
   const [lockReady, setLockReady] = useState(false);
 
+  // Muat pengaturan Exam Lock
   useEffect(() => {
-    fetch(`/api/ujian/pengaturan?id=${encodeURIComponent(id)}`, { cache: "no-store" })
-      .then(async (res) => {
-        if (!res.ok) return;
+    const loadLockSettings = async () => {
+      try {
+        const res = await fetch(`/api/ujian/pengaturan?id=${encodeURIComponent(id)}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error();
         const data = await res.json();
         setExamLockEnabled(data.enabled);
         setMonitoring({
@@ -130,14 +190,40 @@ export default function EditExamClient({ id }: EditExamClientProps) {
         setViolationLimit(data.violationLimit);
         setViolationAction(data.violationAction);
         setLockReady(true);
-      });
+      } catch {
+        alert("Gagal memuat pengaturan Exam Lock");
+      }
+    };
+    loadLockSettings();
   }, [id]);
 
   const [questions, setQuestions] = useState<Question[]>([]);
 
   const [newQuestion, setNewQuestion] = useState<Question | null>(null);
 
-  const [opsi, setOpsi] = useState<{subjects: { id: string; name: string }[]; classes: { id: string; name: string }[]; }>({ subjects: [], classes: [] });
+  const [opsi, setOpsi] = useState<{
+    subjects: { id: string; name: string; code?: string | null }[];
+    classes: { id: string; name: string; grade?: string }[];
+    teachers: { id: string; full_name: string }[];
+  }>({ subjects: [], classes: [], teachers: [] });
+
+  useEffect(() => {
+    const loadOptions = async () => {
+      try {
+        const res = await fetch("/api/ujian/baru", { cache: "no-store" });
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        setOpsi({
+          subjects: data.subjects ?? [],
+          classes: data.classes ?? [],
+          teachers: data.teachers ?? [],
+        });
+      } catch {
+        alert("Gagal memuat pilihan mata pelajaran, kelas, dan guru");
+      }
+    };
+    loadOptions();
+  }, []);
 
   useEffect(() => {
     const loadQuestions = async () => {
@@ -152,6 +238,7 @@ export default function EditExamClient({ id }: EditExamClientProps) {
 
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savedExam, setSavedExam] = useState<typeof initialExam | null>(null);
 
   useEffect(() => {
     const load = async () => {
@@ -162,17 +249,22 @@ export default function EditExamClient({ id }: EditExamClientProps) {
         if (!res.ok) throw new Error();
         const row = await res.json();
 
-        setExam({
-          subject: row.subject,
-          className: row.className,
-          type: row.examType,
+        const loadedExam = {
+          subjectId: row.subjectId ?? "",
+          subjectName: row.subject ?? "",
+          classId: row.classId ?? "",
+          className: row.className ?? "",
+          teacherId: row.teacherId ?? "",
+          teacherName: row.teacherName ?? "",
+          type: row.examType ?? "",
           date: row.date ?? "",
           startTime: row.startTime ?? "",
           endTime: row.endAtTime ?? "",
           duration: row.duration,
           description: row.description ?? "",
-          classId: row.classId ?? "",
-        });
+        };
+        setExam(loadedExam);
+        setSavedExam(loadedExam);
         setReady(true);
       } catch {
         alert("Gagal memuat data ujian");
@@ -213,31 +305,99 @@ export default function EditExamClient({ id }: EditExamClientProps) {
     );
   };
 
-  const handleSave = async () => {
+  // Jika API hanya mengirim nama (bukan ID), cocokkan lewat daftar pilihan
+  const resolveSubjectId = (e: typeof initialExam) =>
+    e.subjectId || opsi.subjects.find((s) => s.name === e.subjectName)?.id || "";
+  const resolveClassId = (e: typeof initialExam) =>
+    e.classId || opsi.classes.find((c) => c.name === e.className)?.id || "";
+
+  const subjectId = resolveSubjectId(exam);
+  const classId = resolveClassId(exam);
+
+  const infoSavedComplete =
+    savedExam !== null &&
+    isExamInfoComplete({
+      ...savedExam,
+      subjectId: resolveSubjectId(savedExam),
+      classId: resolveClassId(savedExam),
+    });
+
+  const saveLockSettings = async () => {
     setSaving(true);
     try {
-      if (activeTab === "exam-lock") {
-        const res = await fetch(`/api/ujian/pengaturan?id=${encodeURIComponent(id)}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            enabled: examLockEnabled,
-            ...monitoring,
-            violationLimit,
-            violationAction,
-          }),
-        });
-        alert((await res.json()).message);
-        return;
-      }
+      const res = await fetch(`/api/ujian/pengaturan?id=${encodeURIComponent(id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: examLockEnabled,
+          ...monitoring,
+          violationLimit,
+          violationAction,
+        }),
+      });
+      const data = await res.json();
+      alert(data.message ?? (res.ok ? "Pengaturan tersimpan" : "Gagal menyimpan pengaturan"));
+    } catch {
+      alert("Gagal menyimpan pengaturan Exam Lock");
+    } finally {
+      setSaving(false);
+    }
+  };
 
+  const calculatedEnd = calculateEndTime(exam.startTime, exam.duration);
+  const computedEndTime = calculatedEnd.time;
+
+  const handleSave = async () => {
+    // Tab Exam Lock disimpan terpisah, tanpa validasi Informasi Ujian
+    if (activeTab === "exam-lock") {
+      await saveLockSettings();
+      return;
+    }
+
+    const missing: string[] = [];
+    if (!subjectId) missing.push("Mata Pelajaran");
+    if (!classId) missing.push("Kelas");
+    if (!exam.type) missing.push("Jenis Ujian");
+    if (!exam.date) missing.push("Tanggal Ujian");
+    if (!Number.isInteger(exam.duration) || exam.duration < 1) {
+      missing.push("Durasi Pengerjaan");
+    }
+    if (!exam.startTime) missing.push("Waktu Mulai");
+    if (!computedEndTime) missing.push("Waktu Selesai");
+    if (!exam.description.trim()) missing.push("Deskripsi Ujian");
+
+    if (missing.length > 0) {
+      setActiveTab("informasi");
+      alert(`Wajib diisi: ${missing.join(", ")}`);
+      return;
+    }
+
+    setSaving(true);
+    try {
       const res = await fetch(`/api/ujian?id=${encodeURIComponent(id)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(exam),
+        body: JSON.stringify({
+          subjectId,
+          subject: opsi.subjects.find((s) => s.id === subjectId)?.name ?? exam.subjectName,
+          classId,
+          className: opsi.classes.find((c) => c.id === classId)?.name ?? exam.className,
+          teacherId: exam.teacherId,
+          type: exam.type,
+          date: exam.date,
+          startTime: exam.startTime,
+          endTime: computedEndTime,
+          duration: exam.duration,
+          description: exam.description.trim(),
+        }),
       });
       const data = await res.json();
-      alert(res.ok ? "Perubahan tersimpan" : data.message);
+      if (res.ok) {
+        setSavedExam({ ...exam, subjectId, classId });
+        alert("Perubahan tersimpan");
+      } else {
+        alert(data.message);
+      }
     } catch {
       alert("Gagal menyimpan ujian");
     } finally {
@@ -329,18 +489,39 @@ export default function EditExamClient({ id }: EditExamClientProps) {
             {tabs.map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
+              const locked = tab.id === "soal" && ready && !infoSavedComplete;
 
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => {
+                    if (locked) {
+                      alert(
+                        "Lengkapi dan simpan Informasi Ujian terlebih dahulu sebelum mengelola soal."
+                      );
+                      setActiveTab("informasi");
+                      return;
+                    }
+                    setActiveTab(tab.id);
+                  }}
+                  title={
+                    locked
+                      ? "Lengkapi dan simpan Informasi Ujian terlebih dahulu"
+                      : undefined
+                  }
                   className={`flex min-w-0 flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-1 sm:px-3 py-3 text-center text-[10px] sm:text-sm font-medium transition ${
                     active
                       ? "bg-[#15395D] text-white"
-                      : "text-slate-500 hover:bg-[#F5F8FC] hover:text-[#15395D]"
+                      : locked
+                        ? "cursor-not-allowed text-slate-400 opacity-70 hover:bg-slate-50"
+                        : "text-slate-500 hover:bg-[#F5F8FC] hover:text-[#15395D]"
                   }`}
                 >
-                  <Icon size={16} className="shrink-0" />
+                  {locked ? (
+                    <Lock size={15} className="shrink-0" />
+                  ) : (
+                    <Icon size={16} className="shrink-0" />
+                  )}
 
                   <span className="leading-tight">
                     {tab.label}
@@ -370,53 +551,103 @@ export default function EditExamClient({ id }: EditExamClientProps) {
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
               <div>
                 <label className="mb-2 block text-sm font-medium">
-                  Mata Pelajaran
-                </label>
-                <input
-                  value={exam.subject}
-                  onChange={(e) =>
-                    updateExam("subject", e.target.value)
-                  }
-                  className="w-full rounded-xl border border-[#DCE6F0] px-4 py-3 text-sm outline-none focus:border-[#2677C7]"
-                />
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm font-medium">
-                  Kelas
-                </label>
-                <input
-                  value={exam.className}
-                  onChange={(e) =>
-                    updateExam("className", e.target.value)
-                  }
-                  className="w-full rounded-xl border border-[#DCE6F0] px-4 py-3 text-sm outline-none focus:border-[#2677C7]"
-                />
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm font-medium">
-                  Jenis Ujian
+                  Mata Pelajaran <span className="text-red-500">*</span>
                 </label>
                 <select
-                  value={exam.type}
-                  onChange={(e) => updateExam("type", e.target.value)}
+                  required
+                  value={subjectId}
+                  onChange={(e) =>
+                    updateExam("subjectId", e.target.value)
+                  }
                   className="w-full rounded-xl border border-[#DCE6F0] bg-white px-4 py-3 text-sm outline-none focus:border-[#2677C7]"
                 >
-                  <option value="UTS">UTS</option>
-                  <option value="UAS">UAS</option>
-                  <option value="DAILY">Ulangan Harian</option>
-                  {!["UTS", "UAS", "DAILY"].includes(exam.type) && (
-                    <option value={exam.type}>Lainnya</option>
-                  )}
+                  <option value="">Pilih Mata Pelajaran</option>
+                  {opsi.subjects.map((subject) => (
+                    <option key={subject.id} value={subject.id}>
+                      {subject.code
+                        ? `${subject.name} (${subject.code})`
+                        : subject.name}
+                    </option>
+                  ))}
                 </select>
               </div>
 
               <div>
                 <label className="mb-2 block text-sm font-medium">
-                  Tanggal Ujian
+                  Kelas <span className="text-red-500">*</span>
+                </label>
+                <select
+                  required
+                  value={classId}
+                  onChange={(e) =>
+                    updateExam("classId", e.target.value)
+                  }
+                  className="w-full rounded-xl border border-[#DCE6F0] bg-white px-4 py-3 text-sm outline-none focus:border-[#2677C7]"
+                >
+                  <option value="">Pilih Kelas</option>
+                  {opsi.classes.map((kelas) => (
+                    <option key={kelas.id} value={kelas.id}>
+                      {kelas.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium">
+                  Guru Pengampu
+                </label>
+                <select
+                  value={exam.teacherId}
+                  onChange={(e) =>
+                    updateExam("teacherId", e.target.value)
+                  }
+                  className="w-full rounded-xl border border-[#DCE6F0] bg-white px-4 py-3 text-sm outline-none focus:border-[#2677C7]"
+                >
+                  <option value="">Pilih Guru Pengampu</option>
+                  {opsi.teachers.map((teacher) => (
+                    <option key={teacher.id} value={teacher.id}>
+                      {teacher.full_name}
+                    </option>
+                  ))}
+                  {exam.teacherId &&
+                    !opsi.teachers.some(
+                      (teacher) => teacher.id === exam.teacherId
+                    ) && (
+                      <option value={exam.teacherId}>
+                        {exam.teacherName || "Guru tidak aktif"}
+                      </option>
+                    )}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium">
+                  Jenis Ujian <span className="text-red-500">*</span>
+                </label>
+                <select
+                  required
+                  value={exam.type}
+                  onChange={(e) => updateExam("type", e.target.value)}
+                  className="w-full rounded-xl border border-[#DCE6F0] bg-white px-4 py-3 text-sm outline-none focus:border-[#2677C7]"
+                >
+                  <option value="">Pilih Jenis Ujian</option>
+                  <option value="UTS">UTS</option>
+                  <option value="UAS">UAS</option>
+                  <option value="DAILY">Ulangan Harian</option>
+                  {exam.type &&
+                    !["UTS", "UAS", "DAILY"].includes(exam.type) && (
+                      <option value={exam.type}>Lainnya</option>
+                    )}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium">
+                  Tanggal Ujian <span className="text-red-500">*</span>
                 </label>
                 <input
+                  required
                   type="date"
                   value={exam.date}
                   onChange={(e) => updateExam("date", e.target.value)}
@@ -426,9 +657,26 @@ export default function EditExamClient({ id }: EditExamClientProps) {
 
               <div>
                 <label className="mb-2 block text-sm font-medium">
-                  Waktu Mulai
+                  Durasi Pengerjaan (menit) <span className="text-red-500">*</span>
                 </label>
                 <input
+                  required
+                  type="number"
+                  min={1}
+                  value={exam.duration}
+                  onChange={(e) =>
+                    updateExam("duration", Number(e.target.value))
+                  }
+                  className="w-full rounded-xl border border-[#DCE6F0] px-4 py-3 text-sm outline-none focus:border-[#2677C7]"
+                />
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium">
+                  Waktu Mulai <span className="text-red-500">*</span>
+                </label>
+                <input
+                  required
                   type="time"
                   value={exam.startTime}
                   onChange={(e) =>
@@ -440,39 +688,28 @@ export default function EditExamClient({ id }: EditExamClientProps) {
 
               <div>
                 <label className="mb-2 block text-sm font-medium">
-                  Waktu Selesai
+                  Waktu Selesai <span className="text-red-500">*</span>
                 </label>
                 <input
+                  required
+                  readOnly
                   type="time"
-                  value={exam.endTime}
-                  onChange={(e) =>
-                    updateExam("endTime", e.target.value)
-                  }
-                  className="w-full rounded-xl border border-[#DCE6F0] px-4 py-3 text-sm outline-none focus:border-[#2677C7]"
+                  value={computedEndTime}
+                  className="w-full cursor-not-allowed rounded-xl border border-[#DCE6F0] bg-[#F5F8FC] px-4 py-3 text-sm text-slate-600 outline-none"
                 />
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm font-medium">
-                  Durasi Pengerjaan (menit)
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  value={exam.duration}
-                  onChange={(e) =>
-                    updateExam("duration", Number(e.target.value))
-                  }
-                  className="w-full rounded-xl border border-[#DCE6F0] px-4 py-3 text-sm outline-none focus:border-[#2677C7]"
-                />
+                <p className="mt-1.5 text-xs text-slate-400">
+                  Otomatis dihitung dari waktu mulai + durasi
+                  {calculatedEnd.nextDay ? " (+1 hari)." : "."}
+                </p>
               </div>
             </div>
 
             <div className="mt-5">
               <label className="mb-2 block text-sm font-medium">
-                Deskripsi Ujian
+                Deskripsi Ujian <span className="text-red-500">*</span>
               </label>
               <textarea
+                required
                 rows={4}
                 value={exam.description}
                 onChange={(e) =>
@@ -481,11 +718,43 @@ export default function EditExamClient({ id }: EditExamClientProps) {
                 className="w-full resize-none rounded-xl border border-[#DCE6F0] px-4 py-3 text-sm outline-none focus:border-[#2677C7]"
               />
             </div>
+
+            <p className="mt-4 text-xs text-slate-400">
+              <span className="text-red-500">*</span> Wajib diisi. Guru Pengampu bersifat opsional.
+            </p>
           </section>
         )}
 
         {/* KELOLA SOAL */}
-        {activeTab === "soal" && (
+        {activeTab === "soal" && !infoSavedComplete && (
+          <section className="rounded-[20px] border border-amber-200 bg-amber-50 p-6 text-center shadow-sm">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+              <Lock size={22} />
+            </div>
+            <h3 className="mt-4 font-bold text-[#15395D]">
+              {ready
+                ? "Informasi Ujian Belum Lengkap"
+                : "Memuat Informasi Ujian..."}
+            </h3>
+            {ready && (
+              <>
+                <p className="mx-auto mt-1 max-w-md text-sm text-amber-800">
+                  Lengkapi dan simpan semua kolom wajib pada tab Informasi Ujian
+                  terlebih dahulu sebelum menambah atau mengimpor soal.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("informasi")}
+                  className="mt-4 rounded-xl bg-[#15395D] px-5 py-3 text-sm font-medium text-white transition hover:bg-[#102F4D]"
+                >
+                  Lengkapi Informasi Ujian
+                </button>
+              </>
+            )}
+          </section>
+        )}
+
+        {activeTab === "soal" && infoSavedComplete && (
           <section className="rounded-[20px] border border-[#E5EDF5] bg-white p-5 shadow-sm sm:p-6">
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div className="flex items-center gap-3">
@@ -500,7 +769,14 @@ export default function EditExamClient({ id }: EditExamClientProps) {
                 </div>
               </div>
 
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                 <Link
+                  href={`/import?examId=${encodeURIComponent(id)}`}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#F28B3C] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#E97829]"
+                >
+                  <Upload size={17} />
+                  Impor Soal
+                </Link>
                 <button onClick={() => handleAddQuestion("MULTIPLE_CHOICE")} className="rounded-xl bg-[#15395D] px-4 py-3 text-sm font-medium text-white">
                   + Tambah Soal
                 </button>
@@ -520,7 +796,7 @@ export default function EditExamClient({ id }: EditExamClientProps) {
                 </span>
               </div>
             </div>
-            
+
             {newQuestion && (
               <div className="mt-4">
                 <QuestionCard
@@ -530,7 +806,11 @@ export default function EditExamClient({ id }: EditExamClientProps) {
                   question={newQuestion}
                   onCancel={() => setNewQuestion(null)}
                   onDelete={() => setNewQuestion(null)}
-                  onSave={saveQuestion}
+                  onSave={async (q, image) => {
+                    const ok = await saveQuestion(q, image);
+                    if (ok) setNewQuestion(null);
+                    return ok;
+                  }}
                 />
               </div>
             )}
@@ -563,9 +843,7 @@ export default function EditExamClient({ id }: EditExamClientProps) {
                       number={question.number ?? index + 1}
                       question={question}
                       onSave={async (q, image) => {
-                        const ok = await saveQuestion(q, image);
-                        if (ok) setNewQuestion(null);
-                        return ok;
+                        return saveQuestion(q, image);
                       }}
                       onDelete={async () => {
                         if (!confirm("Hapus soal ini?")) return;
@@ -578,12 +856,6 @@ export default function EditExamClient({ id }: EditExamClientProps) {
                 );
               })}
             </div>
-
-            <p className="mt-4 text-xs text-slate-400">
-              Pengelolaan soal pada tahap ini masih berupa simulasi
-              frontend. Integrasi dengan halaman bank soal akan
-              dilakukan pada tahap berikutnya.
-            </p>
           </section>
         )}
 

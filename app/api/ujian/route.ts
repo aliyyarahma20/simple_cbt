@@ -82,6 +82,8 @@ export async function GET(request: Request) {
         e.id,
         e.subject_id AS subjectId,
         e.class_id AS classId,
+        e.teacher_id AS teacherId,
+        t.full_name AS teacherName,
         COALESCE(s.name, e.title) AS subject,
         COALESCE(c.name, '-')     AS className,
         CASE e.exam_type
@@ -115,6 +117,7 @@ export async function GET(request: Request) {
       FROM exams e
       LEFT JOIN subjects s ON s.id = e.subject_id
       LEFT JOIN classes  c ON c.id = e.class_id
+      LEFT JOIN users    t ON t.id = e.teacher_id
       WHERE ${id ? "e.id = ?" : "(e.status <> 'DRAFT' OR ? = 'POKJA' OR e.created_by = ?)"}
       ORDER BY e.start_at
       `,
@@ -154,31 +157,123 @@ export async function PUT(request: Request) {
       return NextResponse.json({ message: "ID wajib diisi" }, { status: 400 });
     }
 
-    const { subjectId, classId,type, date, startTime, endTime, duration, description } =
-      await request.json();
+    const body = await request.json();
+    const {
+      subjectId,
+      classId,
+      teacherId,
+      type,
+      date,
+      startTime,
+      duration,
+      description,
+    } = body;
 
-    if (!type || !Number.isInteger(duration) || duration < 1) {
-      return NextResponse.json({ message: "Jenis atau durasi tidak valid" }, { status: 400 });
+    const hasTeacherId = Object.prototype.hasOwnProperty.call(body, "teacherId");
+    const nextSubjectId =
+      typeof subjectId === "string" && subjectId.trim() ? subjectId.trim() : null;
+    const nextClassId =
+      typeof classId === "string" && classId.trim() ? classId.trim() : null;
+    const nextTeacherId =
+      typeof teacherId === "string" && teacherId.trim() ? teacherId.trim() : null;
+    const nextType = typeof type === "string" ? type.trim() : "";
+    const nextDate = typeof date === "string" ? date.trim() : "";
+    const nextStartTime = typeof startTime === "string" ? startTime.trim() : "";
+    const nextDescription =
+      typeof description === "string" ? description.trim() : "";
+
+    const missingFields: string[] = [];
+    if (!nextSubjectId) missingFields.push("mata pelajaran");
+    if (!nextClassId) missingFields.push("kelas");
+    if (!nextType) missingFields.push("jenis ujian");
+    if (!nextDate) missingFields.push("tanggal ujian");
+    if (!nextStartTime) missingFields.push("waktu mulai");
+    if (!Number.isInteger(duration) || duration < 1) {
+      missingFields.push("durasi pengerjaan");
     }
-    if ((date && !startTime) || (!date && (startTime || endTime))) {
-      return NextResponse.json({ message: "Isi tanggal dan waktu mulai" }, { status: 400 });
+    if (!nextDescription) missingFields.push("deskripsi ujian");
+
+    if (missingFields.length > 0) {
+      return NextResponse.json(
+        { message: `Wajib diisi: ${missingFields.join(", ")}` },
+        { status: 400 }
+      );
     }
 
-    const startAt = date ? `${date} ${startTime}:00` : null;
-    const endAt = date && endTime ? `${date} ${endTime}:00` : null;
+    const startAt = `${nextDate} ${nextStartTime}:00`;
 
-    if (startAt && endAt && endAt <= startAt) {
-      return NextResponse.json({ message: "Waktu selesai harus setelah mulai" }, { status: 400 });
+    const pool = getPool();
+    const [subjectRows] = await pool.query<RowDataPacket[]>(
+      "SELECT id, name FROM subjects WHERE id = ? LIMIT 1",
+      [nextSubjectId]
+    );
+    if (!subjectRows.length) {
+      return NextResponse.json(
+        { message: "Mata pelajaran tidak ditemukan" },
+        { status: 400 }
+      );
+    }
+    const [classRows] = await pool.query<RowDataPacket[]>(
+      "SELECT id, name FROM classes WHERE id = ? LIMIT 1",
+      [nextClassId]
+    );
+    if (!classRows.length) {
+      return NextResponse.json(
+        { message: "Kelas tidak ditemukan" },
+        { status: 400 }
+      );
+    }
+    if (nextTeacherId) {
+      const [teacherRows] = await pool.query<RowDataPacket[]>(
+        "SELECT id FROM users WHERE id = ? AND role = 'GURU' LIMIT 1",
+        [nextTeacherId]
+      );
+      if (!teacherRows.length) {
+        return NextResponse.json(
+          { message: "Guru pengampu tidak ditemukan" },
+          { status: 400 }
+        );
+      }
     }
 
-    const [result] = await getPool().query<ResultSetHeader>(
+    const typeLabel =
+      nextType === "UTS"
+        ? "UTS"
+        : nextType === "UAS"
+          ? "UAS"
+          : nextType === "DAILY"
+            ? "Ulangan Harian"
+            : nextType === "OTHER"
+              ? "Lainnya"
+              : nextType;
+    const nextTitle = `${subjectRows[0].name} - ${typeLabel} - ${classRows[0].name}`;
+
+    const [result] = await pool.query<ResultSetHeader>(
       `UPDATE exams
-       SET subject_id = COALESCE(?, subject_id),
-           class_id = COALESCE(?, class_id),
-           exam_type = ?, start_at = ?, end_at = ?,
+       SET title = ?,
+           subject_id = ?,
+           class_id = ?,
+           teacher_id = IF(?, ?, teacher_id),
+           exam_type = ?, start_at = ?, end_at = DATE_ADD(?, INTERVAL ? MINUTE),
            duration_minutes = ?, description = ?, updated_by = ?
        WHERE id = ? AND (? = 'POKJA' OR created_by = ?)`,
-      [subjectId || null, classId || null, type, startAt, endAt, duration, description, user.id, id, user.role, user.id]
+      [
+        nextTitle,
+        nextSubjectId,
+        nextClassId,
+        hasTeacherId ? 1 : 0,
+        nextTeacherId,
+        nextType,
+        startAt,
+        startAt,
+        duration,
+        duration,
+        nextDescription,
+        user.id,
+        id,
+        user.role,
+        user.id,
+      ]
     );
 
     if (result.affectedRows === 0) {
@@ -189,10 +284,6 @@ export async function PUT(request: Request) {
     console.error("PUT /api/ujian:", error);
     return NextResponse.json({ message: "Gagal menyimpan ujian" }, { status: 500 });
   }
-}
-
-function getCurrentUser() {
-    throw new Error("Function not implemented.");
 }
 
 async function changeQuestion(request: Request, remove: boolean) {
@@ -217,12 +308,38 @@ async function changeQuestion(request: Request, remove: boolean) {
     await conn.beginTransaction();
 
     const [exams] = await conn.query<RowDataPacket[]>(
-      "SELECT id FROM exams WHERE id = ? AND (? = 'POKJA' OR created_by = ?) FOR UPDATE",
+      `SELECT id, subject_id, class_id, exam_type, start_at, duration_minutes, description
+       FROM exams
+       WHERE id = ? AND (? = 'POKJA' OR created_by = ?)
+       FOR UPDATE`,
       [examId, user.role, user.id]
     );
     if (!exams.length) {
       await conn.rollback();
       return NextResponse.json({ message: "Tidak punya akses ke ujian ini" }, { status: 403 });
+    }
+
+    if (!remove) {
+      const info = exams[0];
+      const infoComplete = Boolean(
+        info.subject_id &&
+          info.class_id &&
+          info.exam_type &&
+          info.start_at &&
+          Number(info.duration_minutes) >= 1 &&
+          typeof info.description === "string" &&
+          info.description.trim()
+      );
+      if (!infoComplete) {
+        await conn.rollback();
+        return NextResponse.json(
+          {
+            message:
+              "Lengkapi dan simpan Informasi Ujian terlebih dahulu sebelum mengelola soal.",
+          },
+          { status: 400 }
+        );
+      }
     }
 
     if (remove) {
@@ -348,6 +465,12 @@ export async function DELETE(request: Request) {
       [examId]
     );
     await conn.query(
+      `DELETE pf FROM passage_files pf
+       JOIN question_passages p ON p.id = pf.passage_id
+       WHERE p.exam_id = ?`,
+      [examId]
+    );
+    await conn.query(
       `DELETE o FROM question_options o
        JOIN questions q ON q.id = o.question_id
        WHERE q.exam_id = ?`,
@@ -355,6 +478,7 @@ export async function DELETE(request: Request) {
     );
     await conn.query("DELETE FROM questions WHERE exam_id = ?", [examId]);
     await conn.query("DELETE FROM question_passages WHERE exam_id = ?", [examId]);
+    await conn.query("DELETE FROM import_batches WHERE exam_id = ?", [examId]);
     await conn.query("DELETE FROM exams WHERE id = ?", [examId]);
 
     await conn.commit();
