@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import { getPool } from "@/lib/db";
 import { pengaturanSiswa } from "@/lib/exam-lock";
-import { ambilPeserta } from "@/lib/siswa-ujian";
+import { ambilPeserta, hitungPelanggaran } from "@/lib/siswa-ujian";
 
 export async function GET(request: NextRequest) {
   try {
@@ -12,11 +12,7 @@ export async function GET(request: NextRequest) {
     }
 
     const lock = await pengaturanSiswa(peserta.examId);
-    const [hitung] = await getPool().query<RowDataPacket[]>(
-      "SELECT COUNT(*) AS total FROM violations WHERE exam_participant_id = ?",
-      [peserta.id]
-    );
-    const violations = Number(hitung[0].total);
+    const violations = await hitungPelanggaran(peserta.id);
 
     // Soal hanya dikirim selama ujian berjalan.
     if (peserta.status !== "IN_PROGRESS") {

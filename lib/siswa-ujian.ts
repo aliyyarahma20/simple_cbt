@@ -27,7 +27,7 @@ export interface Peserta extends RowDataPacket {
 }
 
 // Batas waktu: mana yang lebih dulu, durasi habis atau jadwal ujian berakhir.
-const BATAS = `LEAST(
+export const BATAS = `LEAST(
   p.started_at + INTERVAL e.duration_minutes MINUTE,
   COALESCE(e.end_at, p.started_at + INTERVAL e.duration_minutes MINUTE))`;
 
@@ -70,4 +70,15 @@ export async function ambilPeserta(request: NextRequest): Promise<Peserta | null
   );
 
   return rows[0] ?? null;
+}
+
+/** Pelanggaran yang dihitung: hanya sejak kunci terakhir dibuka. */
+export async function hitungPelanggaran(participantId: string) {
+  const [rows] = await getPool().query<RowDataPacket[]>(
+    `SELECT COUNT(*) AS total FROM violations v
+     JOIN exam_participants p ON p.id = v.exam_participant_id
+     WHERE p.id = ? AND (p.locked_at IS NULL OR v.occurred_at > p.locked_at)`,
+    [participantId]
+  );
+  return Number(rows[0].total);
 }

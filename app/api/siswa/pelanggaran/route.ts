@@ -1,8 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
-import type { RowDataPacket } from "mysql2";
 import { getPool } from "@/lib/db";
 import { pengaturanSiswa } from "@/lib/exam-lock";
-import { ambilPeserta, SEKARANG } from "@/lib/siswa-ujian";
+import { ambilPeserta, hitungPelanggaran, SEKARANG } from "@/lib/siswa-ujian";
 
 const JENIS = {
   TAB_SWITCH: "tabSwitch",
@@ -33,11 +32,7 @@ export async function POST(request: NextRequest) {
        VALUES (?, ?, ${SEKARANG})`,
       [peserta.id, type]
     );
-    const [rows] = await pool.query<RowDataPacket[]>(
-      "SELECT COUNT(*) AS total FROM violations WHERE exam_participant_id = ?",
-      [peserta.id]
-    );
-    const count = Number(rows[0].total);
+    const count = await hitungPelanggaran(peserta.id);
 
     let status: string = peserta.status;
     if (count >= lock.violationLimit && lock.violationAction !== "warning") {

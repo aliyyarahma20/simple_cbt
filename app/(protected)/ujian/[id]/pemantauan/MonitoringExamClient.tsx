@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -23,106 +23,47 @@ type MonitoringExamClientProps = {
   id: string;
 };
 
-type ParticipantStatus = "Mengerjakan" | "Selesai" | "Belum Mulai";
+type ParticipantStatus = "Mengerjakan" | "Selesai" | "Belum Mulai" | "Terkunci";
 
 type Participant = {
-  id: number;
+  id: string;
   name: string;
   nis: string;
   className: string;
   startedAt: string;
   status: ParticipantStatus;
+  answered: number;
   violations: number;
   lastActivity: string;
+  log: { type: string; time: string }[];
 };
 
-const initialParticipants: Participant[] = [
-  {
-    id: 1,
-    name: "Ahmad Fauzan",
-    nis: "2025001",
-    className: "X TKJ",
-    startedAt: "08:00",
-    status: "Mengerjakan",
-    violations: 0,
-    lastActivity: "08:25",
-  },
-  {
-    id: 2,
-    name: "Siti Nurhaliza",
-    nis: "2025002",
-    className: "X TKJ",
-    startedAt: "08:02",
-    status: "Mengerjakan",
-    violations: 2,
-    lastActivity: "08:24",
-  },
-  {
-    id: 3,
-    name: "Muhammad Rizky",
-    nis: "2025003",
-    className: "X TKJ",
-    startedAt: "08:01",
-    status: "Selesai",
-    violations: 1,
-    lastActivity: "08:20",
-  },
-  {
-    id: 4,
-    name: "Dinda Putri",
-    nis: "2025004",
-    className: "X TKJ",
-    startedAt: "-",
-    status: "Belum Mulai",
-    violations: 0,
-    lastActivity: "-",
-  },
-  {
-    id: 5,
-    name: "Fajar Ramadhan",
-    nis: "2025005",
-    className: "X TKJ",
-    startedAt: "08:03",
-    status: "Mengerjakan",
-    violations: 4,
-    lastActivity: "08:26",
-  },
-  {
-    id: 6,
-    name: "Nabila Zahra",
-    nis: "2025006",
-    className: "X TKJ",
-    startedAt: "08:04",
-    status: "Mengerjakan",
-    violations: 1,
-    lastActivity: "08:23",
-  },
-  {
-    id: 7,
-    name: "Rafi Alfarizi",
-    nis: "2025007",
-    className: "X TKJ",
-    startedAt: "08:05",
-    status: "Selesai",
-    violations: 0,
-    lastActivity: "08:19",
-  },
-  {
-    id: 8,
-    name: "Putri Amelia",
-    nis: "2025008",
-    className: "X TKJ",
-    startedAt: "08:06",
-    status: "Mengerjakan",
-    violations: 3,
-    lastActivity: "08:27",
-  },
-];
+type Data = {
+  exam: { subject: string; className: string; type: string; date: string; time: string; state: string };
+  totalQuestions: number;
+  participants: (Omit<Participant, "status" | "violations"> & { status: string })[];
+};
+
+const STATUS_LABEL: Record<string, ParticipantStatus> = {
+  NOT_STARTED: "Belum Mulai",
+  IN_PROGRESS: "Mengerjakan",
+  SUBMITTED: "Selesai",
+  LOCKED: "Terkunci",
+};
+
+const VIOLATION_LABEL: Record<string, string> = {
+  TAB_SWITCH: "Pindah tab",
+  WINDOW_BLUR: "Jendela kehilangan fokus",
+  EXIT_FULLSCREEN: "Keluar layar penuh",
+  COPY: "Salin/tempel",
+  RIGHT_CLICK: "Klik kanan",
+};
 
 const statusStyles: Record<ParticipantStatus, string> = {
   Mengerjakan: "bg-blue-50 text-blue-600",
   Selesai: "bg-green-50 text-green-600",
   "Belum Mulai": "bg-slate-100 text-slate-500",
+  Terkunci: "bg-red-50 text-red-600",
 };
 
 export default function MonitoringExamClient({
@@ -130,18 +71,67 @@ export default function MonitoringExamClient({
 }: MonitoringExamClientProps) {
   const router = useRouter();
 
-  const [participants] = useState(initialParticipants);
+  const [data, setData] = useState<Data | null>(null);
+  const [error, setError] = useState("");
+  const url = `/api/ujian/pemantauan?id=${encodeURIComponent(id)}`;
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.message);
+      setData(body);
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal mengambil data");
+    }
+  }, [url]);
+
+  useEffect(() => {
+    // Diperbarui otomatis setiap 5 detik.
+    const first = setTimeout(load, 0);
+    const timer = setInterval(load, 5000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [load]);
+
+  const participants: Participant[] = useMemo(
+    () =>
+      (data?.participants ?? []).map((item) => ({
+        ...item,
+        startedAt: item.startedAt ?? "-",
+        status: STATUS_LABEL[item.status],
+        violations: item.log.length,
+      })),
+    [data]
+  );
+
+  const unlock = async (participant: Participant) => {
+    if (!confirm(`Buka kunci ${participant.name}?`)) return;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ participantId: participant.id }),
+    });
+    alert((await res.json()).message);
+    load();
+  };
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState("Semua");
-  const [selectedParticipant, setSelectedParticipant] =
-    useState<Participant | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Diambil dari data terbaru supaya isi detail ikut diperbarui.
+  const selectedParticipant = participants.find((item) => item.id === selectedId) ?? null;
+  const setSelectedParticipant = (item: Participant | null) => setSelectedId(item?.id ?? null);
 
-  const examInfo = {
-    subject: "Matematika",
-    className: "X TKJ",
-    type: "PAS",
-    date: "10 September 2025",
-    time: "08.00 - 10.00 WIB",
+  const examInfo = data?.exam ?? {
+    subject: "-",
+    className: "-",
+    type: "-",
+    date: "-",
+    time: "-",
+    state: "Memuat",
   };
 
   // Subtitle header mobile: "Matematika - Kelas X TKJ"
@@ -222,7 +212,7 @@ export default function MonitoringExamClient({
                   {examInfo.subject}
                 </h2>
                 <span className="rounded-full bg-green-50 px-2.5 py-1 text-[10px] font-semibold text-green-600">
-                  Berlangsung
+                  {examInfo.state}
                 </span>
               </div>
 
@@ -290,7 +280,7 @@ export default function MonitoringExamClient({
                 Belum Selesai
               </p>
               <p className="text-xl font-bold mt-1">
-                {notStartedCount + workingCount}
+                {totalParticipants - completedCount}
               </p>
               <p className="text-[10px] text-slate-400 mt-1">
                 {notStartedCount} belum mulai
@@ -332,6 +322,10 @@ export default function MonitoringExamClient({
             </div>
           </div>
 
+          {error && (
+            <p role="alert" className="mb-3 text-sm text-red-600">{error}</p>
+          )}
+
           {/* SEARCH */}
           <div className="relative mb-4">
             <Search
@@ -353,6 +347,7 @@ export default function MonitoringExamClient({
               "Semua",
               "Mengerjakan",
               "Selesai",
+              "Terkunci",
               "Belum Mulai",
             ].map((status) => (
               <button
@@ -428,6 +423,14 @@ export default function MonitoringExamClient({
                       >
                         {participant.status}
                       </span>
+                      {participant.status === "Terkunci" && (
+                        <button
+                          onClick={() => unlock(participant)}
+                          className="ml-2 rounded-lg border border-red-200 px-2.5 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50"
+                        >
+                          Buka Kunci
+                        </button>
+                      )}
                     </td>
 
                     <td className="px-3 py-4">
@@ -488,6 +491,17 @@ export default function MonitoringExamClient({
                   >
                     {participant.status}
                   </span>
+                </div>
+
+                <div className="mt-2 text-right">
+                  {participant.status === "Terkunci" && (
+                    <button
+                      onClick={() => unlock(participant)}
+                      className="ml-2 rounded-lg border border-red-200 px-2.5 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50"
+                    >
+                      Buka Kunci
+                    </button>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 mt-4">
@@ -665,10 +679,19 @@ export default function MonitoringExamClient({
               </div>
             </div>
 
-            <p className="mt-4 text-xs leading-relaxed text-slate-400">
-              Rincian jenis dan waktu pelanggaran akan ditampilkan
-              setelah integrasi dengan log Exam Lock.
+            <p className="mt-4 text-xs text-slate-500">
+              Soal terjawab: {selectedParticipant.answered} dari {data?.totalQuestions ?? 0}
             </p>
+
+            <div className="mt-3 max-h-40 overflow-y-auto text-xs text-slate-500">
+              {selectedParticipant.log.length === 0 && <p>Belum ada pelanggaran.</p>}
+              {selectedParticipant.log.map((item, index) => (
+                <p key={index} className="flex justify-between border-b border-[#EEF2F7] py-1.5">
+                  <span>{VIOLATION_LABEL[item.type] ?? item.type}</span>
+                  <span>{item.time}</span>
+                </p>
+              ))}
+            </div>
 
             <button
               onClick={() => setSelectedParticipant(null)}
