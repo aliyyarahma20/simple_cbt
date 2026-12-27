@@ -15,7 +15,7 @@ export async function POST(request: Request) {
     if (!/^\d{4,20}$/.test(nis)) return gagal("NIS harus berupa angka (4-20 digit).", 400);
 
     const ujian = await cariUjian(body?.token);
-    if (!ujian) return gagal("Token tidak valid atau ujian tidak berlangsung.", 404);
+    if (!ujian) return gagal("Link tidak valid atau ujian tidak berlangsung.", 404);
 
     const pool = getPool();
 

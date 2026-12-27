@@ -4,7 +4,6 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/api";
-import { startSiswaSession } from "@/lib/siswa-session";
 import {
   ShieldCheck,
   UserRound,
@@ -12,8 +11,6 @@ import {
   Eye,
   EyeOff,
 } from "lucide-react";
-
-type UserRole = "Guru" | "Siswa";
 
 type LoginResponse = {
   success: boolean;
@@ -31,24 +28,13 @@ type LoginResponse = {
 export default function LoginPage() {
   const router = useRouter();
 
-  const [role, setRole] = useState<UserRole>("Guru");
   const [showPassword, setShowPassword] = useState(false);
 
   const [identity, setIdentity] = useState("");
   const [password, setPassword] = useState("");
-  const [token, setToken] = useState("");
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
-
-  const handleRoleChange = (newRole: UserRole) => {
-    setRole(newRole);
-    setIdentity("");
-    setPassword("");
-    setToken("");
-    setShowPassword(false);
-    setErrorMessage("");
-  };
 
   const handleSubmit = async (
     event: React.FormEvent<HTMLFormElement>
@@ -56,27 +42,6 @@ export default function LoginPage() {
     event.preventDefault();
 
     setErrorMessage("");
-
-    if (role === "Siswa") {
-    const examToken = token.trim().toUpperCase();
-
-    try {
-      setIsLoading(true);
-      const ujian = await apiRequest<{ className: string }>("/api/siswa/token", {
-        method: "POST",
-        body: JSON.stringify({ token: examToken }),
-      });
-      startSiswaSession(examToken, ujian.className);
-      router.push("/siswa/biodata");
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Gagal memeriksa token."
-      );
-    } finally {
-      setIsLoading(false);
-    }
-    return;
-  }
 
     try {
       setIsLoading(true);
@@ -172,42 +137,17 @@ export default function LoginPage() {
             {/* Form Heading */}
             <div className="mb-7">
               <h2 className="text-xl md:text-2xl font-bold text-[#15395D]">
-                {role === "Guru" ? "Masuk ke Akun" : "Masuk Ujian"}
+                Masuk ke Akun
               </h2>
 
               <p className="text-sm text-slate-400 mt-2">
-                {role === "Guru"
-                  ? "Silakan masuk menggunakan akun Anda."
-                  : "Masukkan token untuk mengikuti ujian."}
+                Khusus guru dan POKJA. Siswa masuk lewat link ujian.
               </p>
             </div>
 
             <form onSubmit={handleSubmit}>
 
-              {/* ROLE SELECTOR */}
-              <div className="grid grid-cols-2 gap-1 p-1 bg-[#F0F4F8] rounded-xl mb-7">
-
-                {(["Guru", "Siswa"] as const).map((item) => (
-                  <button
-                    key={item}
-                    type="button"
-                    onClick={() => handleRoleChange(item)}
-                    aria-pressed={role === item}
-                    className={`py-3 rounded-lg text-sm font-semibold transition-all duration-200 ${
-                      role === item
-                        ? "bg-[#15395D] text-white shadow-sm"
-                        : "text-slate-500 hover:text-[#15395D]"
-                    }`}
-                  >
-                    {item}
-                  </button>
-                ))}
-
-              </div>
-
-              {/* GURU FORM */}
-              {role === "Guru" ? (
-                <div className="animate-in fade-in duration-300">
+              <div>
 
                   {/* EMAIL */}
                   <div className="mb-5">
@@ -295,46 +235,6 @@ export default function LoginPage() {
 
                 </div>
 
-              ) : (
-
-                /* SISWA FORM */
-                <div className="animate-in fade-in duration-300">
-
-                  <div className="mb-7">
-
-                    <label className="block text-sm font-semibold text-[#15395D] mb-2">
-                      Token Ujian
-                    </label>
-
-                    <div className="relative">
-
-                      <LockKeyhole
-                        size={18}
-                        className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
-                      />
-
-                      <input
-                        type="text"
-                        required
-                        value={token}
-                        onChange={(e) => setToken(e.target.value)}
-                        placeholder="Masukkan token ujian"
-                        autoComplete="off"
-                        className="w-full h-[54px] pl-11 pr-4 rounded-xl border border-slate-200 bg-[#F8FAFD] text-sm text-slate-700 placeholder:text-slate-400 outline-none focus:border-[#15395D] focus:ring-2 focus:ring-blue-100 transition uppercase"
-                      />
-
-                    </div>
-
-                    <p className="text-xs text-slate-400 mt-2">
-                      Masukkan token yang diberikan oleh guru atau POKJA.
-                    </p>
-
-                  </div>
-
-                </div>
-
-              )}
-
               {/* ERROR MESSAGE */}
               {errorMessage && (
                 <div
@@ -351,11 +251,7 @@ export default function LoginPage() {
                 disabled={isLoading}
                 className="w-full h-[54px] bg-[#15395D] hover:bg-[#102E4C] active:scale-[0.99] text-white font-semibold rounded-xl transition-all duration-200 disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                {isLoading
-                  ? "Memproses..."
-                  : role === "Guru"
-                    ? "Masuk"
-                    : "Lanjutkan"}
+                {isLoading ? "Memproses..." : "Masuk"}
               </button>
 
             </form>

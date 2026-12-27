@@ -130,12 +130,7 @@ export default function ExamDetailClient({ id }: ExamDetailClientProps) {
               </div>
               <h2 className="text-xl font-bold text-[#15395D] sm:text-2xl">{exam.subject}</h2>
               <p className="mt-1 text-sm text-slate-500">Kelas {exam.className}</p>
-              {exam.token && (
-                <p className="mt-2 text-sm text-slate-500">
-                  Token siswa:{" "}
-                  <span className="font-bold tracking-widest text-[#15395D]">{exam.token}</span>
-                </p>
-              )}
+              {exam.token && <LinkUjian kode={exam.token} />}
             </div>
           </div>
 
@@ -282,5 +277,43 @@ export default function ExamDetailClient({ id }: ExamDetailClientProps) {
         Kembali ke Daftar Ujian
       </button>
     </section>
+  );
+}
+
+function LinkUjian({ kode }: { kode: string }) {
+  const [copied, setCopied] = useState(false);
+  const link = `${window.location.origin}/s/${kode}`;
+
+  const salin = async () => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard tidak tersedia (mis. diakses lewat http di jaringan lokal).
+      prompt("Salin link ujian:", link);
+    }
+  };
+
+  return (
+    <div className="mt-3">
+      <p className="text-sm text-slate-500">Link siswa</p>
+      <div className="mt-1 flex max-w-md gap-2">
+        <input
+          readOnly
+          value={link}
+          onFocus={(e) => e.target.select()}
+          aria-label="Link ujian untuk siswa"
+          className="min-w-0 flex-1 rounded-xl border border-[#DCE6F0] bg-[#F5F8FC] px-3 py-2 text-xs text-slate-600"
+        />
+        <button
+          type="button"
+          onClick={salin}
+          className="shrink-0 rounded-xl bg-[#15395D] px-4 py-2 text-xs font-semibold text-white"
+        >
+          {copied ? "Tersalin" : "Salin Link"}
+        </button>
+      </div>
+    </div>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import type { ComponentProps } from "react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
@@ -321,7 +322,7 @@ export default function DashboardPage() {
                         {exam.subject}
                       </h3>
 
-                      <StatusBadge status={exam.status} />
+                      <StatusBadge status={exam.status as ComponentProps<typeof StatusBadge>["status"]} />
                     </div>
 
                     <div className="flex items-center flex-wrap gap-x-4 gap-y-1 mt-3 text-[10px] sm:text-xs text-slate-400">

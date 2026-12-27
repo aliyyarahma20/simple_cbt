@@ -166,7 +166,7 @@ export default function KonfirmasiPage() {
         <p className="mt-1 text-sm font-bold">{session.name}</p>
 
         <p className="mt-0.5 text-xs text-slate-500">
-          Kelas {session.className} • Token {session.token}
+          Kelas {session.className}
         </p>
       </div>
 

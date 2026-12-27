@@ -102,7 +102,7 @@ export async function POST(request: Request) {
     );
 
     return result.affectedRows
-      ? NextResponse.json({ message: "Kunci dibuka. Minta siswa masuk lagi dengan token, nama, dan NIS yang sama." })
+      ? NextResponse.json({ message: "Kunci dibuka. Minta siswa buka link lagi dan isi nama serta NIS yang sama." })
       : NextResponse.json({ message: "Tidak bisa dibuka: peserta tidak terkunci atau waktunya sudah habis." }, { status: 409 });
   } catch (error) {
     console.error("Buka kunci:", error);

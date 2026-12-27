@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import type { RowDataPacket } from "mysql2";
+import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { getPool } from "@/lib/db";
+import { pastikanToken } from "@/lib/exam-token";
 import { getImportUser } from "@/lib/import/auth";
 import { ambilPengaturan } from "@/lib/exam-lock";
 
@@ -56,7 +57,21 @@ export async function PUT(request: Request) {
       [akses.id, ...nilai, ...nilai]
     );
 
-    return NextResponse.json({ message: "Pengaturan Exam Lock tersimpan" });
+    // Pengaturan tersimpan = ujian siap: terbitkan dan buat link siswa.
+    const [terbit] = await getPool().query<ResultSetHeader>(
+      `UPDATE exams SET status = 'PUBLISHED'
+       WHERE id = ? AND subject_id IS NOT NULL AND class_id IS NOT NULL AND start_at IS NOT NULL
+         AND EXISTS (SELECT 1 FROM questions q WHERE q.exam_id = exams.id)`,
+      [akses.id]
+    );
+    if (!terbit.affectedRows) {
+      return NextResponse.json({
+        message: "Pengaturan tersimpan. Link siswa belum dibuat: lengkapi informasi ujian dan minimal 1 soal.",
+      });
+    }
+    await pastikanToken(akses.id);
+
+    return NextResponse.json({ message: "Pengaturan tersimpan. Link siswa ada di halaman Detail Ujian." });
   } catch (error) {
     console.error("Simpan pengaturan:", error);
     return NextResponse.json({ message: "Gagal menyimpan pengaturan" }, { status: 500 });

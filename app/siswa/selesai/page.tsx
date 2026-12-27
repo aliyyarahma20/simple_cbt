@@ -48,7 +48,7 @@ export default function FinishedPage() {
   const handleBackToHome = () => {
     fetch("/api/siswa/sesi", { method: "DELETE" }).catch(() => {});
     clearSiswaSession();
-    router.replace("/");
+    router.replace("/s");
   };
 
   return (
@@ -85,7 +85,7 @@ export default function FinishedPage() {
           onClick={handleBackToHome}
           className="mt-6 h-[52px] w-full rounded-xl bg-[#15395D] text-sm font-semibold text-white transition hover:bg-[#102E4C]"
         >
-          Kembali ke Halaman Utama
+          Keluar
         </button>
 
       </section>

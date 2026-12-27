@@ -8,7 +8,6 @@ import SiswaStepLayout, {
   SiswaLoading,
 } from "@/components/siswa/SiswaStepLayout";
 import {
-  clearSiswaSession,
   updateSiswaSession,
   useSiswaGuard,
 } from "@/lib/siswa-session";
@@ -77,22 +76,12 @@ function BiodataForm({
     }
   };
 
-  const handleBack = () => {
-    clearSiswaSession();
-    router.replace("/");
-  };
-
   return (
     <SiswaStepLayout
       step={2}
       title="Isi Biodata"
       description="Lengkapi data dirimu sebelum mengikuti ujian."
     >
-      <div className="mb-5 flex items-center justify-between rounded-xl bg-[#F2F6FB] px-4 py-3">
-        <span className="text-xs text-slate-500">Token ujian</span>
-        <span className="text-sm font-bold tracking-wider">{token}</span>
-      </div>
-
       <form onSubmit={handleSubmit} noValidate>
 
         {/* NAMA */}
@@ -144,7 +133,7 @@ function BiodataForm({
           />
         </div>
 
-        {/* KELAS (ditentukan oleh token ujian) */}
+        {/* KELAS (ditentukan oleh ujian) */}
         <div className="mb-5 flex items-center gap-2 text-sm text-slate-600">
           <GraduationCap size={18} className="text-slate-400" />
           Kelas <span className="font-semibold">{className}</span>
@@ -160,14 +149,6 @@ function BiodataForm({
         )}
 
         <div className="flex flex-col-reverse gap-3 sm:flex-row">
-          <button
-            type="button"
-            onClick={handleBack}
-            className="h-[52px] sm:flex-1 rounded-xl border border-[#DCE6F0] bg-white text-sm font-medium text-slate-600 hover:bg-slate-50 transition"
-          >
-            Kembali
-          </button>
-
           <button
             type="submit"
             disabled={loading}
