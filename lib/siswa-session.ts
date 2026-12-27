@@ -160,7 +160,7 @@ function getRedirect(
   session: SiswaSession | null,
   page: SiswaPage
 ): string | null {
-  if (!session) return "/";
+  if (!session) return "/s";
 
   const rank = getSessionRank(session);
   const pageRank = PAGE_RANK[page];

@@ -16,7 +16,7 @@ export async function pastikanToken(examId: string): Promise<string> {
     );
     if (rows.length) return rows[0].token;
 
-    const token = Array.from({ length: 6 }, () => HURUF[randomInt(HURUF.length)]).join("");
+    const token = Array.from({ length: 10 }, () => HURUF[randomInt(HURUF.length)]).join("");
     // IGNORE: kalau token bentrok atau dibuat bersamaan, putaran berikutnya mengecek lagi.
     await pool.query("INSERT IGNORE INTO exam_tokens (exam_id, token) VALUES (?, ?)", [examId, token]);
   }
