@@ -96,7 +96,33 @@ const ROUTES: RouteEntry[] = [
       },
     },
   },
-    {
+  {
+    path: "/data-master",
+    config: {
+      title: "Data Master",
+      subtitle: "Kelola mata pelajaran serta kelas dan jurusan",
+      activePage: "Beranda",
+      mobile: {
+        variant: "page",
+        subtitle: "Mata pelajaran & kelas",
+        back: () => "/dashboard",
+      },
+    },
+  },
+  {
+    path: "/pengguna",
+    config: {
+      title: "Manajemen Akun",
+      subtitle: "Kelola akun POKJA dan Guru",
+      activePage: "Beranda",
+      mobile: {
+        variant: "page",
+        subtitle: "Akun pengguna sistem",
+        back: () => "/dashboard",
+      },
+    },
+  },
+  {
     path: "/profil",
     config: {
       title: "Profil",

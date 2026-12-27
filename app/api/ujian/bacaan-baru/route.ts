@@ -18,10 +18,29 @@ export async function POST(request: Request) {
 
   const pool = getPool();
   const [exams] = await pool.query<RowDataPacket[]>(
-    "SELECT id FROM exams WHERE id = ? AND (? = 'POKJA' OR created_by = ?)",
+    `SELECT id, subject_id, class_id, exam_type, start_at, duration_minutes, description
+     FROM exams
+     WHERE id = ? AND (? = 'POKJA' OR created_by = ?)`,
     [examId, user.role, user.id]
   );
   if (!exams.length) return gagal("Tidak punya akses", 403);
+
+  const info = exams[0];
+  const infoComplete = Boolean(
+    info.subject_id &&
+      info.class_id &&
+      info.exam_type &&
+      info.start_at &&
+      Number(info.duration_minutes) >= 1 &&
+      typeof info.description === "string" &&
+      info.description.trim()
+  );
+  if (!infoComplete) {
+    return gagal(
+      "Lengkapi dan simpan Informasi Ujian terlebih dahulu sebelum menambah bacaan.",
+      400
+    );
+  }
 
   const [overlap] = await pool.query<RowDataPacket[]>(
     `SELECT id FROM question_passages

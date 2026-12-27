@@ -1,6 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import type { HasilSimpan, PratinjauFile } from "@/lib/import/types";
 import { isiOtomatis } from "@/lib/import/cocokan";
 
@@ -43,12 +45,21 @@ type PratinjauLengkap = PratinjauFile & {
   butir?: ItemPeriksa[]; // daftar bacaan + soal untuk pemeriksaan
 };
 
+type TargetExamInfo = {
+  id: string;
+  subject: string;
+  className: string;
+  type: string;
+  existingQuestions: number;
+};
+
 type PreviewResponse = {
   dryRun: true;
   mode: string;
   ringkasan: Record<"GREEN" | "YELLOW" | "RED", number>;
   files: PratinjauLengkap[];
   identitas: OpsiIdentitas;
+  targetExam?: TargetExamInfo | null;
 };
 
 type SaveResponse = {
@@ -250,12 +261,64 @@ const IconAlert = ({ size = 24 }: IconProps) => (
 /* ───────────────────────── Halaman ───────────────────────── */
 
 export default function ImportPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="imp">
+          <p style={{ padding: 24, fontSize: 14 }}>Memuat halaman impor...</p>
+        </main>
+      }
+    >
+      <ImportPageContent />
+    </Suspense>
+  );
+}
+
+function ImportPageContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const targetExamId = searchParams.get("examId")?.trim() || "";
+  const [targetExam, setTargetExam] = useState<TargetExamInfo | null>(null);
+  const activeTargetExam =
+    targetExamId && targetExam?.id === targetExamId ? targetExam : null;
+
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [results, setResults] = useState<HasilSimpan[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!targetExamId) return;
+
+    let cancelled = false;
+    fetch(`/api/ujian?id=${encodeURIComponent(targetExamId)}`, {
+      cache: "no-store",
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Ujian tujuan tidak ditemukan.");
+        const row = await res.json();
+        if (!cancelled) {
+          setTargetExam({
+            id: String(row.id),
+            subject: String(row.subject ?? "-"),
+            className: String(row.className ?? "-"),
+            type: String(row.type ?? "-"),
+            existingQuestions: Number(row.totalQuestions ?? 0),
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setError("Gagal memuat data ujian tujuan.");
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [targetExamId]);
 
   // Pemeriksaan: antrean indeks file + penanda per butir
   const [queue, setQueue] = useState<number[] | null>(null);
@@ -329,7 +392,11 @@ export default function ImportPage() {
     form.append("dryRun", String(dryRun));
     form.append("hanya", only);
 
-    if (!dryRun) {
+    if (targetExamId) {
+      form.append("examId", targetExamId);
+    }
+
+    if (!dryRun && !targetExamId) {
       form.append("identitas", JSON.stringify(identitasValues));
     }
 
@@ -351,9 +418,15 @@ export default function ImportPage() {
 
         const opsi = res.identitas ?? { subjects: [], classes: [], teachers: [] };
 
+        if (res.targetExam) {
+          setTargetExam(res.targetExam);
+        }
+
         setPreview(res);
         setIdentitasOptions(opsi);
-        setIdentitasValues(isiOtomatis(res.files, opsi, {}));
+        setIdentitasValues(
+          targetExamId ? {} : isiOtomatis(res.files, opsi, {})
+        );
         setMarks({});
 
         // Satu file: langsung masuk ke pemeriksaan soal.
@@ -396,18 +469,44 @@ export default function ImportPage() {
             type="button"
             className="imp-back"
             aria-label="Kembali"
-            onClick={() => history.back()}
+            onClick={() => {
+              if (targetExamId) {
+                router.push(
+                  `/ujian/${encodeURIComponent(targetExamId)}/edit?tab=soal`
+                );
+              } else {
+                history.back();
+              }
+            }}
           >
             <IconBack />
           </button>
           <div>
-            <h1 className="imp-title">Impor Massal</h1>
-            <p className="imp-sub">Tambah banyak soal sekaligus dari file</p>
+            <h1 className="imp-title">
+              {targetExamId ? "Impor Soal ke Ujian" : "Impor Massal"}
+            </h1>
+            <p className="imp-sub">
+              {targetExamId
+                ? "Soal akan ditambahkan ke ujian yang sedang dikelola"
+                : "Tambah banyak soal sekaligus dari file"}
+            </p>
           </div>
         </div>
       </header>
 
       <div className="imp-body">
+        {targetExamId && activeTargetExam && (
+          <section className="imp-card" style={{ borderLeft: "4px solid #2563eb" }}>
+            <h2 className="imp-h2">Ujian tujuan</h2>
+            <p className="imp-p" style={{ marginTop: 4, color: "var(--ink)", fontWeight: 600 }}>
+              {activeTargetExam.subject} — Kelas {activeTargetExam.className} ({activeTargetExam.type})
+            </p>
+            <p className="imp-p" style={{ marginTop: 4 }}>
+              Saat ini memiliki {activeTargetExam.existingQuestions} soal. Soal hasil impor akan ditambahkan ke ujian ini tanpa membuat ujian baru.
+            </p>
+          </section>
+        )}
+
         {/* 1. Pilih file */}
         <section className="imp-card">
           <h2 className="imp-h2">Pilih file soal</h2>
@@ -654,6 +753,16 @@ export default function ImportPage() {
                 </div>
               );
             })}
+
+            {targetExamId && (
+              <Link
+                href={`/ujian/${encodeURIComponent(targetExamId)}/edit?tab=soal`}
+                className="imp-btn navy block"
+                style={{ textDecoration: "none" }}
+              >
+                Kembali ke Kelola Soal
+              </Link>
+            )}
           </section>
         )}
       </div>
@@ -668,6 +777,7 @@ export default function ImportPage() {
           identitasOptions={identitasOptions}
           identitasValues={identitasValues}
           onIdentitasChange={handleIdentitasChange}
+          skipIdentitas={Boolean(targetExamId)}
         />
       )}
 

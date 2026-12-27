@@ -2,7 +2,7 @@
 import "server-only";
 
 import { getPool } from "@/lib/db";
-import type { PoolConnection } from "mysql2/promise";
+import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { randomUUID } from "crypto";
 import path from "path";
 import fs from "fs/promises";
@@ -252,7 +252,8 @@ export async function simpanSatu(
   uploaderId: string,
   role: "POKJA" | "GURU",
   guruMap: Record<string, string>,
-  identitas?: PilihanIdentitas
+  identitas?: PilihanIdentitas,
+  targetExamId?: string
 ): Promise<HasilSimpan> {
   if (!f.rows || f.jumlah_soal === 0) {
     return {
@@ -264,9 +265,12 @@ export async function simpanSatu(
 
   const rows = structuredClone(f.rows);
   const exam = rows.exams?.[0];
+  const isAppendMode = Boolean(targetExamId);
+  const examId = targetExamId ?? exam?.id;
 
   if (
-    !exam ||
+    (!isAppendMode && !exam) ||
+    !examId ||
     !rows.import_batches?.[0] ||
     !Array.isArray(rows.questions) ||
     !Array.isArray(rows.question_options) ||
@@ -282,39 +286,41 @@ export async function simpanSatu(
   const passages = rows.question_passages ?? [];
   const passageFiles = rows.passage_files ?? [];
 
-  // Validasi identitas dari pilihan pengguna.
-  if (
-    !identitas?.subject_id ||
-    !identitas?.class_id ||
-    !identitas?.exam_type
-  ) {
-    return {
-      file: f.file,
-      status: "DITOLAK",
-      alasan: "Mata pelajaran, kelas, dan jenis ujian wajib dipilih.",
-    };
+  if (!isAppendMode) {
+    // Validasi identitas dari pilihan pengguna.
+    if (
+      !identitas?.subject_id ||
+      !identitas?.class_id ||
+      !identitas?.exam_type
+    ) {
+      return {
+        file: f.file,
+        status: "DITOLAK",
+        alasan: "Mata pelajaran, kelas, dan jenis ujian wajib dipilih.",
+      };
+    }
+
+    const jenisUjianValid = new Set([
+      "UTS",
+      "UAS",
+      "DAILY",
+      "OTHER",
+    ]);
+
+    if (!jenisUjianValid.has(identitas.exam_type)) {
+      return {
+        file: f.file,
+        status: "DITOLAK",
+        alasan: "Jenis ujian tidak valid.",
+      };
+    }
+
+    // Terapkan identitas pilihan pengguna.
+    exam.subject_id = identitas.subject_id;
+    exam.class_id = identitas.class_id;
+    exam.teacher_id = identitas.teacher_id || null;
+    exam.exam_type = identitas.exam_type;
   }
-
-  const jenisUjianValid = new Set([
-    "UTS",
-    "UAS",
-    "DAILY",
-    "OTHER",
-  ]);
-
-  if (!jenisUjianValid.has(identitas.exam_type)) {
-    return {
-      file: f.file,
-      status: "DITOLAK",
-      alasan: "Jenis ujian tidak valid.",
-    };
-  }
-
-  // Terapkan identitas pilihan pengguna.
-  exam.subject_id = identitas.subject_id;
-  exam.class_id = identitas.class_id;
-  exam.teacher_id = identitas.teacher_id || null;
-  exam.exam_type = identitas.exam_type;
 
   // Validasi bacaan.
   const errorBacaan = (f.errors ?? []).filter(
@@ -353,20 +359,21 @@ export async function simpanSatu(
     };
   }
 
-  // Validasi jenis ujian.
+  // Validasi jenis ujian dan pembuat untuk ujian baru.
+  if (!isAppendMode) {
+    if (role === "GURU" && exam.exam_type !== "DAILY") {
+      return {
+        file: f.file,
+        status: "DITOLAK",
+        alasan: "Guru hanya dapat mengimpor ujian DAILY/kuis.",
+      };
+    }
 
-  // Validasi hak akses berdasarkan role.
-  if (role === "GURU" && exam.exam_type !== "DAILY") {
-    return {
-      file: f.file,
-      status: "DITOLAK",
-      alasan: "Guru hanya dapat mengimpor ujian DAILY/kuis.",
-    };
+    exam.created_by = uploaderId;
   }
 
-  exam.created_by = uploaderId;
-
   // Identitas uploader berasal dari session terverifikasi.
+  rows.import_batches[0].exam_id = examId;
   rows.import_batches[0].uploaded_by = uploaderId;
   rows.import_batches[0].storage_path = null;
 
@@ -379,6 +386,33 @@ export async function simpanSatu(
 
   try {
     connection = await pool.getConnection();
+
+    // Validasi akses ujian tujuan sebelum menulis file gambar ke disk.
+    if (isAppendMode) {
+      const [examRows] = await connection.execute<RowDataPacket[]>(
+        `SELECT id, created_by
+         FROM exams
+         WHERE id = ?
+         LIMIT 1`,
+        [examId]
+      );
+
+      if (!examRows.length) {
+        return {
+          file: f.file,
+          status: "DITOLAK",
+          alasan: "Ujian tujuan tidak ditemukan.",
+        };
+      }
+
+      if (role !== "POKJA" && String(examRows[0].created_by) !== uploaderId) {
+        return {
+          file: f.file,
+          status: "DITOLAK",
+          alasan: "Tidak punya akses ke ujian tujuan ini.",
+        };
+      }
+    }
 
     // Simpan gambar lokal terlebih dahulu.
     const semuaGambar = [
@@ -412,7 +446,7 @@ export async function simpanSatu(
       }
 
       const hasil = await simpanGambarLokal(
-        exam.id,
+        examId,
         fileName,
         base64
       );
@@ -426,12 +460,74 @@ export async function simpanSatu(
     await connection.beginTransaction();
     transactionStarted = true;
 
-    // 1. Data ujian.
-    await insertRows(
-      connection,
-      "exams",
-      rows.exams
-    );
+    if (isAppendMode) {
+      const [lockedExams] = await connection.execute<RowDataPacket[]>(
+        `SELECT id, created_by
+         FROM exams
+         WHERE id = ?
+         FOR UPDATE`,
+        [examId]
+      );
+
+      if (!lockedExams.length) {
+        throw new Error("Ujian tujuan tidak ditemukan.");
+      }
+
+      if (role !== "POKJA" && String(lockedExams[0].created_by) !== uploaderId) {
+        throw new Error("Tidak punya akses ke ujian tujuan ini.");
+      }
+
+      const [qMaxRows] = await connection.execute<RowDataPacket[]>(
+        `SELECT COALESCE(MAX(question_number), 0) AS maxNo
+         FROM questions
+         WHERE exam_id = ?`,
+        [examId]
+      );
+      const questionOffset = Number(qMaxRows[0]?.maxNo ?? 0);
+
+      const [pMaxRows] = await connection.execute<RowDataPacket[]>(
+        `SELECT COALESCE(MAX(passage_number), 0) AS maxNo
+         FROM question_passages
+         WHERE exam_id = ?`,
+        [examId]
+      );
+      const passageOffset = Number(pMaxRows[0]?.maxNo ?? 0);
+
+      for (const p of passages) {
+        p.exam_id = examId;
+        if (p.passage_number !== undefined && p.passage_number !== null) {
+          p.passage_number = Number(p.passage_number) + passageOffset;
+        }
+        if (
+          p.start_question_number !== undefined &&
+          p.start_question_number !== null
+        ) {
+          p.start_question_number =
+            Number(p.start_question_number) + questionOffset;
+        }
+        if (
+          p.end_question_number !== undefined &&
+          p.end_question_number !== null
+        ) {
+          p.end_question_number =
+            Number(p.end_question_number) + questionOffset;
+        }
+      }
+
+      for (const q of rows.questions) {
+        q.exam_id = examId;
+        if (q.question_number !== undefined && q.question_number !== null) {
+          q.question_number = Number(q.question_number) + questionOffset;
+        }
+      }
+    } else {
+      // 1. Data ujian baru.
+      await insertRows(
+        connection,
+        "exams",
+        rows.exams
+      );
+    }
 
     // 2. Data batch import.
     await insertRows(
@@ -489,7 +585,7 @@ export async function simpanSatu(
     return {
       file: f.file,
       status: "TERSIMPAN",
-      exam_id: exam.id,
+      exam_id: examId,
       jumlah_soal: rows.questions.length,
     };
   } catch (error) {

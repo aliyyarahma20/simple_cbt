@@ -5,15 +5,21 @@ type PageProps = {
   params: Promise<{
     id: string;
   }>;
+  searchParams: Promise<{
+    tab?: string;
+  }>;
 };
 
-async function EditExamContent({ params }: PageProps) {
+async function EditExamContent({ params, searchParams }: PageProps) {
   const { id } = await params;
+  const { tab } = await searchParams;
+  const initialTab =
+    tab === "soal" || tab === "exam-lock" ? tab : "informasi";
 
-  return <EditExamClient id={id} />;
+  return <EditExamClient id={id} initialTab={initialTab} />;
 }
 
-export default function EditExamPage({ params }: PageProps) {
+export default function EditExamPage({ params, searchParams }: PageProps) {
   return (
     <Suspense
       fallback={
@@ -24,7 +30,7 @@ export default function EditExamPage({ params }: PageProps) {
         </div>
       }
     >
-      <EditExamContent params={params} />
+      <EditExamContent params={params} searchParams={searchParams} />
     </Suspense>
   );
 }

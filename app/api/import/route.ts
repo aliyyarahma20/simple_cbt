@@ -1,7 +1,9 @@
 ﻿
 import { NextResponse } from "next/server";
+import type { RowDataPacket } from "mysql2";
 import type { PilihanIdentitas } from "@/app/import/periksa-soal";
 
+import { getPool } from "@/lib/db";
 import {
   getImportUser,
   daftarGuru,
@@ -15,6 +17,7 @@ import {
   simpanSatu,
 } from "@/lib/import/save";
 
+import { isUuid } from "@/lib/import/util";
 import type { Level } from "@/lib/import/types";
 
 export async function POST(request: Request) {
@@ -100,6 +103,99 @@ export async function POST(request: Request) {
     // 6. Mode preview atau penyimpanan.
     const dryRun = form.get("dryRun") !== "false";
 
+    // 6b. Opsional: tambah soal ke ujian yang sudah ada.
+    const rawExamId = form.get("examId");
+    const targetExamId =
+      typeof rawExamId === "string" && rawExamId.trim()
+        ? rawExamId.trim()
+        : undefined;
+
+    let targetExam: {
+      id: string;
+      subject: string;
+      className: string;
+      type: string;
+      existingQuestions: number;
+    } | null = null;
+
+    if (targetExamId) {
+      if (!isUuid(targetExamId)) {
+        return NextResponse.json(
+          { error: "ID ujian tujuan tidak valid." },
+          { status: 400 }
+        );
+      }
+
+      const [examRows] = await getPool().execute<RowDataPacket[]>(
+        `SELECT
+           e.id,
+           e.created_by,
+           e.subject_id,
+           e.class_id,
+           e.exam_type,
+           e.start_at,
+           e.duration_minutes,
+           e.description,
+           COALESCE(s.name, e.title) AS subject,
+           COALESCE(c.name, '-') AS className,
+           CASE e.exam_type
+             WHEN 'UTS'   THEN 'UTS'
+             WHEN 'UAS'   THEN 'UAS'
+             WHEN 'DAILY' THEN 'Ulangan Harian'
+             ELSE 'Lainnya'
+           END AS type,
+           (SELECT COUNT(*) FROM questions q WHERE q.exam_id = e.id) AS existingQuestions
+         FROM exams e
+         LEFT JOIN subjects s ON s.id = e.subject_id
+         LEFT JOIN classes c ON c.id = e.class_id
+         WHERE e.id = ?
+         LIMIT 1`,
+        [targetExamId]
+      );
+
+      const found = examRows[0];
+      if (!found) {
+        return NextResponse.json(
+          { error: "Ujian tujuan tidak ditemukan." },
+          { status: 404 }
+        );
+      }
+
+      if (user.role !== "POKJA" && String(found.created_by) !== user.id) {
+        return NextResponse.json(
+          { error: "Tidak punya akses ke ujian tujuan ini." },
+          { status: 403 }
+        );
+      }
+
+      const infoComplete = Boolean(
+        found.subject_id &&
+          found.class_id &&
+          found.exam_type &&
+          found.start_at &&
+          Number(found.duration_minutes) >= 1 &&
+          typeof found.description === "string" &&
+          found.description.trim()
+      );
+      if (!infoComplete) {
+        return NextResponse.json(
+          {
+            error:
+              "Lengkapi dan simpan Informasi Ujian terlebih dahulu sebelum mengimpor soal.",
+          },
+          { status: 400 }
+        );
+      }
+
+      targetExam = {
+        id: String(found.id),
+        subject: String(found.subject ?? "-"),
+        className: String(found.className ?? "-"),
+        type: String(found.type ?? "-"),
+        existingQuestions: Number(found.existingQuestions ?? 0),
+      };
+    }
+
     // 7. Validasi pilihan level.
     const pilihanLevel = form.get("hanya");
 
@@ -121,7 +217,7 @@ export async function POST(request: Request) {
     
     let identitasValues: Record<number, PilihanIdentitas> = {};
 
-    if (!dryRun) {
+    if (!dryRun && !targetExamId) {
       const rawIdentitas = form.get("identitas");
 
       if (typeof rawIdentitas !== "string") {
@@ -173,6 +269,7 @@ export async function POST(request: Request) {
         ringkasan: hasilParser.ringkasan,
         files: hasilParser.files.map(keRingkasan),
         identitas,
+        targetExam,
       });
     }
 
@@ -196,7 +293,8 @@ export async function POST(request: Request) {
           user.id,
           user.role,
           guruMap,
-          identitasValues[hasilParser.files.indexOf(parsedFile)]
+          identitasValues[hasilParser.files.indexOf(parsedFile)],
+          targetExamId
         )
       );
     }

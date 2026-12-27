@@ -77,6 +77,7 @@ type Props = {
     field: keyof PilihanIdentitas,
     value: string
   ) => void;
+  skipIdentitas?: boolean;
 };
 
 /* ───────────────────────── Gaya ───────────────────────── */
@@ -215,11 +216,14 @@ export default function PeriksaSoal({
   },
   identitasValues,
   onIdentitasChange,
+  skipIdentitas = false,
 }: Props) {
   const [pos, setPos] = useState(0);
   const [cursor, setCursor] = useState(0);
   const [onlyIssues, setOnlyIssues] = useState(false);
-  const [phase, setPhase] = useState<"identitas" | "review" | "filedone">("identitas");
+  const [phase, setPhase] = useState<"identitas" | "review" | "filedone">(
+    skipIdentitas ? "review" : "identitas"
+  );
   const navRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -276,7 +280,7 @@ export default function PeriksaSoal({
     }
     setPos(pos + 1);
     setCursor(0);
-    setPhase("identitas");
+    setPhase(skipIdentitas ? "review" : "identitas");
   }
 
   // Panah kiri/kanan untuk pindah butir
@@ -330,16 +334,18 @@ export default function PeriksaSoal({
 
       <div className="rv-navwrap">
         <div className="rv-nav" ref={navRef} role="tablist" aria-label="Daftar butir">
-          <button
-            type="button"
-            className="rv-dot"
-            data-cur={phase === "identitas"}
-            data-m={idMark ?? ""}
-            aria-label="Identitas ujian"
-            onClick={() => setPhase("identitas")}
-          >
-            ID
-          </button>
+          {!skipIdentitas && (
+            <button
+              type="button"
+              className="rv-dot"
+              data-cur={phase === "identitas"}
+              data-m={idMark ?? ""}
+              aria-label="Identitas ujian"
+              onClick={() => setPhase("identitas")}
+            >
+              ID
+            </button>
+          )}
           {items.map((it, n) => (
             <button
               key={it.id}
