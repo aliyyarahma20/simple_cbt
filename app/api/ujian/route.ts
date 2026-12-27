@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { getPool } from "@/lib/db";
 import { getImportUser } from "@/lib/import/auth";
+import { pastikanToken } from "@/lib/exam-token";
 
 export async function GET(request: Request) {
   try {
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
             ORDER BY question_number`,
             [id]
         );
-        
+
         const [options] = await getPool().query<RowDataPacket[]>(
         `SELECT o.* FROM question_options o
          JOIN questions q ON q.id = o.question_id
@@ -71,7 +72,7 @@ export async function GET(request: Request) {
             })),
         }))
       );
-    } 
+    }
 
     const user = await getImportUser();
         if (!user) return NextResponse.json({ message: "Silakan login" }, { status: 401 });
@@ -90,6 +91,8 @@ export async function GET(request: Request) {
           ELSE 'Lainnya'
         END AS type,
         e.exam_type AS examType,
+        e.status AS publishStatus,
+        (e.created_by = ? OR ? = 'POKJA') AS bolehLihatToken,
         e.description,
         e.duration_minutes AS duration,
         (SELECT COUNT(*) FROM questions q WHERE q.exam_id = e.id) AS totalQuestions,
@@ -115,7 +118,7 @@ export async function GET(request: Request) {
       WHERE ${id ? "e.id = ?" : "(e.status <> 'DRAFT' OR ? = 'POKJA' OR e.created_by = ?)"}
       ORDER BY e.start_at
       `,
-      id ? [id] : [user?.role ?? "", user?.id ?? ""]
+      id ? [user.id, user.role, id] : [user.id, user.role, user.role, user.id]
     );
 
     if (!id) return NextResponse.json(rows);
@@ -123,7 +126,13 @@ export async function GET(request: Request) {
     if (rows.length === 0) {
       return NextResponse.json({ message: "Ujian tidak ditemukan" }, { status: 404 });
     }
-    return NextResponse.json(rows[0]);
+    const ujian = rows[0];
+    // Token hanya dikirim ke POKJA atau pembuat ujian.
+    const token =
+      ujian.publishStatus === "PUBLISHED" && Number(ujian.bolehLihatToken)
+        ? await pastikanToken(String(ujian.id))
+        : null;
+    return NextResponse.json({ ...ujian, token });
   } catch (error) {
     console.error("GET /api/ujian:", error);
     return NextResponse.json({ message: "Gagal mengambil data ujian" }, { status: 500 });
@@ -284,6 +293,8 @@ export async function PATCH(request: Request) {
        AND EXISTS (SELECT 1 FROM questions q WHERE q.exam_id = exams.id)`,
     [id, user.role, user.id]
   );
+
+  if (result.affectedRows) await pastikanToken(id);
 
   return result.affectedRows
     ? NextResponse.json({ message: "Ujian diterbitkan" })

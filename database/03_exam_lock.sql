@@ -1,0 +1,9 @@
+-- Jalankan SEKALI: menambah kolom pengaturan Exam Lock.
+USE simple_cbt;
+ALTER TABLE exam_settings
+  ADD COLUMN tab_switch BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN fullscreen BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN window_blur BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN copy_paste BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN right_click BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN violation_action VARCHAR(10) NOT NULL DEFAULT 'warning';

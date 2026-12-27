@@ -14,6 +14,7 @@ const STORAGE_KEY = "simple-cbt:siswa-session";
 export type SiswaSession = {
   token: string;
   name: string;
+  nis: string;
   className: string;
   startedAt: number | null;
   answers: Record<number, number>;
@@ -73,11 +74,12 @@ export function getSiswaSession() {
   return current;
 }
 
-export function startSiswaSession(token: string) {
+export function startSiswaSession(token: string, className: string) {
   commit({
     token,
     name: "",
-    className: "",
+    nis: "",
+    className,
     startedAt: null,
     answers: {},
     flagged: [],
@@ -150,7 +152,7 @@ const RANK_PATH: Record<number, string> = {
 function getSessionRank(session: SiswaSession) {
   if (session.finishedAt) return 4;
   if (session.startedAt) return 3;
-  if (session.name && session.className) return 2;
+  if (session.name && session.nis) return 2;
   return 1;
 }
 

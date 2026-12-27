@@ -12,7 +12,7 @@ import {
   updateSiswaSession,
   useSiswaGuard,
 } from "@/lib/siswa-session";
-import { classOptions } from "@/lib/siswa-mock";
+import { apiRequest } from "@/lib/api";
 
 export default function BiodataPage() {
   const session = useSiswaGuard("biodata");
@@ -23,7 +23,8 @@ export default function BiodataPage() {
     <BiodataForm
       token={session.token}
       initialName={session.name}
-      initialClass={session.className}
+      initialNis={session.nis}
+      className={session.className}
     />
   );
 }
@@ -31,21 +32,24 @@ export default function BiodataPage() {
 type BiodataFormProps = {
   token: string;
   initialName: string;
-  initialClass: string;
+  initialNis: string;
+  className: string;
 };
 
 function BiodataForm({
   token,
   initialName,
-  initialClass,
+  initialNis,
+  className,
 }: BiodataFormProps) {
   const router = useRouter();
 
   const [name, setName] = useState(initialName);
-  const [className, setClassName] = useState(initialClass);
+  const [nis, setNis] = useState(initialNis);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const trimmedName = name.trim();
@@ -55,17 +59,22 @@ function BiodataForm({
       return;
     }
 
-    if (!className) {
-      setError("Pilih kelas terlebih dahulu.");
-      return;
+    try {
+      setLoading(true);
+      const peserta = await apiRequest<{ name: string; className: string }>(
+        "/api/siswa/masuk",
+        {
+          method: "POST",
+          body: JSON.stringify({ token, name: trimmedName, nis: nis.trim() }),
+        }
+      );
+      updateSiswaSession(() => ({ ...peserta, nis: nis.trim() }));
+      router.push("/siswa/konfirmasi");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal masuk ujian.");
+    } finally {
+      setLoading(false);
     }
-
-    updateSiswaSession(() => ({
-      name: trimmedName,
-      className,
-    }));
-
-    router.push("/siswa/konfirmasi");
   };
 
   const handleBack = () => {
@@ -116,39 +125,29 @@ function BiodataForm({
           </div>
         </div>
 
-        {/* KELAS */}
+                {/* NIS */}
         <div className="mb-5">
-          <label
-            htmlFor="kelas"
-            className="block text-sm font-semibold mb-2"
-          >
-            Kelas
+          <label htmlFor="nis" className="block text-sm font-semibold mb-2">
+            NIS
           </label>
+          <input
+            id="nis"
+            type="text"
+            inputMode="numeric"
+            value={nis}
+            onChange={(e) => {
+              setNis(e.target.value);
+              setError("");
+            }}
+            placeholder="Masukkan NIS"
+            className="w-full h-[54px] px-4 rounded-xl border border-slate-200 bg-[#F8FAFD] text-sm text-slate-700 placeholder:text-slate-400 outline-none focus:border-[#15395D] focus:ring-2 focus:ring-blue-100 transition"
+          />
+        </div>
 
-          <div className="relative">
-            <GraduationCap
-              size={18}
-              className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-            />
-
-            <select
-              id="kelas"
-              value={className}
-              onChange={(e) => {
-                setClassName(e.target.value);
-                setError("");
-              }}
-              className="w-full h-[54px] pl-11 pr-4 rounded-xl border border-slate-200 bg-[#F8FAFD] text-sm text-slate-700 outline-none focus:border-[#15395D] focus:ring-2 focus:ring-blue-100 transition"
-            >
-              <option value="">Pilih kelas</option>
-
-              {classOptions.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
-          </div>
+        {/* KELAS (ditentukan oleh token ujian) */}
+        <div className="mb-5 flex items-center gap-2 text-sm text-slate-600">
+          <GraduationCap size={18} className="text-slate-400" />
+          Kelas <span className="font-semibold">{className}</span>
         </div>
 
         {error && (
@@ -171,6 +170,7 @@ function BiodataForm({
 
           <button
             type="submit"
+            disabled={loading}
             className="h-[52px] sm:flex-1 rounded-xl bg-[#15395D] hover:bg-[#102E4C] text-sm font-semibold text-white transition"
           >
             Lanjutkan

@@ -130,6 +130,12 @@ export default function ExamDetailClient({ id }: ExamDetailClientProps) {
               </div>
               <h2 className="text-xl font-bold text-[#15395D] sm:text-2xl">{exam.subject}</h2>
               <p className="mt-1 text-sm text-slate-500">Kelas {exam.className}</p>
+              {exam.token && (
+                <p className="mt-2 text-sm text-slate-500">
+                  Token siswa:{" "}
+                  <span className="font-bold tracking-widest text-[#15395D]">{exam.token}</span>
+                </p>
+              )}
             </div>
           </div>
 

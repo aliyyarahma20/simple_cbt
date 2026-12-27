@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   BookOpen,
@@ -18,7 +18,21 @@ import {
   updateSiswaSession,
   useSiswaGuard,
 } from "@/lib/siswa-session";
-import { siswaExam, siswaQuestions } from "@/lib/siswa-mock";
+import { siswaExam } from "@/lib/siswa-mock";
+import { apiRequest } from "@/lib/api";
+import type { LockSettings } from "@/lib/exam-lock";
+
+type InfoUjian = {
+  subject: string;
+  type: string;
+  teacher: string;
+  date: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  durationMinutes: number;
+  totalQuestions: number;
+  lock: LockSettings;
+};
 
 export default function KonfirmasiPage() {
   const router = useRouter();
@@ -26,9 +40,23 @@ export default function KonfirmasiPage() {
 
   const [agreed, setAgreed] = useState(false);
 
-  if (!session) return <SiswaLoading />;
+  const [exam, setExam] = useState<InfoUjian | null>(null);
+  const [error, setError] = useState("");
+  const [starting, setStarting] = useState(false);
 
-  const { lock } = siswaExam;
+  useEffect(() => {
+    apiRequest<{ exam: InfoUjian; lock: LockSettings }>("/api/siswa/ujian")
+      .then((data) => setExam({ ...data.exam, lock: data.lock }))
+      .catch((err) => setError(err.message));
+  }, []);
+
+  if (!session || (!exam && !error)) return <SiswaLoading />;
+
+  if (!exam) {
+    return <p className="p-8 text-center text-sm text-red-600">{error}</p>;
+  }
+
+  const { lock } = exam;
 
   const lockRules = [
     lock.fullscreen && "Ujian wajib dikerjakan dalam mode layar penuh.",
@@ -39,22 +67,28 @@ export default function KonfirmasiPage() {
   ].filter(Boolean) as string[];
 
   const infoItems = [
-    { label: "Tanggal", value: siswaExam.date, icon: CalendarDays },
-    { label: "Waktu", value: siswaExam.time, icon: Clock3 },
+    {
+      label: "Tanggal",
+      value: exam.date
+        ? new Intl.DateTimeFormat("id-ID", { dateStyle: "long", timeZone: "UTC" }).format(new Date(exam.date))
+        : "-", icon: CalendarDays },
+    {
+      label: "Waktu",
+      value: `${exam.startTime ?? "-"} - ${exam.endTime ?? "-"} WIB`, icon: Clock3 },
     {
       label: "Durasi",
-      value: `${siswaExam.durationMinutes} menit`,
+      value: `${exam.durationMinutes} menit`,
       icon: Timer,
     },
     {
       label: "Jumlah Soal",
-      value: `${siswaQuestions.length} soal`,
+      value: `${exam.totalQuestions} soal`,
       icon: FileText,
     },
   ];
 
-  const handleStart = () => {
-    if (!agreed) return;
+  const handleStart = async () => {
+    if (!agreed || starting) return;
 
     // Harus dipanggil langsung dari klik pengguna.
     // Tidak semua browser mendukung (mis. iPhone), jadi hasilnya diabaikan.
@@ -62,9 +96,16 @@ export default function KonfirmasiPage() {
       document.documentElement.requestFullscreen?.().catch(() => {});
     }
 
-    updateSiswaSession(() => ({ startedAt: Date.now() }));
-
-    router.push("/siswa/ujian");
+    try {
+      setStarting(true);
+      setError("");
+      await apiRequest("/api/siswa/mulai", { method: "POST" });
+      updateSiswaSession(() => ({ startedAt: Date.now() }));
+      router.push("/siswa/ujian");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal memulai ujian.");
+      setStarting(false);
+    }
   };
 
   return (
@@ -82,15 +123,15 @@ export default function KonfirmasiPage() {
 
         <div className="min-w-0">
           <span className="inline-flex rounded-full bg-[#F2F6FB] px-3 py-1 text-[10px] font-medium text-slate-500">
-            {siswaExam.type}
+            {exam.type}
           </span>
 
           <h2 className="mt-1.5 text-lg font-bold">
-            {siswaExam.subject}
+            {exam.subject}
           </h2>
 
           <p className="text-sm text-slate-500">
-            Kelas {siswaExam.className} • {siswaExam.teacher}
+            Kelas {session.className} • {exam.teacher}
           </p>
         </div>
       </div>
@@ -180,6 +221,10 @@ export default function KonfirmasiPage() {
         Saya telah membaca dan memahami instruksi ujian.
       </label>
 
+      {error && (
+        <p role="alert" className="mt-4 text-sm text-red-600">{error}</p>
+      )}
+
       <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row">
         <button
           type="button"
@@ -192,7 +237,7 @@ export default function KonfirmasiPage() {
         <button
           type="button"
           onClick={handleStart}
-          disabled={!agreed}
+          disabled={!agreed || starting}
           className="h-[52px] sm:flex-1 rounded-xl bg-[#15395D] hover:bg-[#102E4C] text-sm font-semibold text-white transition disabled:opacity-50 disabled:cursor-not-allowed"
         >
           Mulai Ujian

@@ -27,27 +27,50 @@ import {
   getSiswaSession,
   type SiswaSession,
 } from "@/lib/siswa-session";
-import { siswaExam, siswaQuestions } from "@/lib/siswa-mock";
+import { apiRequest } from "@/lib/api";
+import type { LockSettings } from "@/lib/exam-lock";
+import MathText from "@/app/(protected)/ujian/[id]/edit/MathText";
 
 // ==========================================
 // HELPER
 // ==========================================
 
-const OPTION_LABELS = ["A", "B", "C", "D", "E"];
+type Question = {
+  id: string;
+  number: number;
+  type: string;
+  text: string;
+  options: { label: string; text: string }[];
+  images: string[];
+  passage: { text: string; images: string[] } | null;
+};
+
+type ExamData = {
+  lock: LockSettings;
+  violations: number;
+  exam: {
+    subject: string;
+    className: string;
+    status: string;
+    remainingSeconds: number;
+  };
+  questions: Question[];
+  answers: Record<string, string>;
+};
 
 type ViolationType =
-  | "tab"
-  | "blur"
-  | "fullscreen"
-  | "copy"
-  | "rightClick";
+  | "TAB_SWITCH"
+  | "WINDOW_BLUR"
+  | "EXIT_FULLSCREEN"
+  | "COPY"
+  | "RIGHT_CLICK";
 
 const VIOLATION_MESSAGES: Record<ViolationType, string> = {
-  tab: "Kamu terdeteksi berpindah tab atau aplikasi.",
-  blur: "Jendela ujian kehilangan fokus.",
-  fullscreen: "Kamu keluar dari mode layar penuh.",
-  copy: "Menyalin atau menempel tidak diizinkan selama ujian.",
-  rightClick: "Klik kanan tidak diizinkan selama ujian.",
+  TAB_SWITCH: "Kamu terdeteksi berpindah tab atau aplikasi.",
+  WINDOW_BLUR: "Jendela ujian kehilangan fokus.",
+  EXIT_FULLSCREEN: "Kamu keluar dari mode layar penuh.",
+  COPY: "Menyalin atau menempel tidak diizinkan selama ujian.",
+  RIGHT_CLICK: "Klik kanan tidak diizinkan selama ujian.",
 };
 
 function formatTime(totalSeconds: number) {
@@ -91,22 +114,47 @@ const getFullscreenSupported = () =>
 
 export default function ExamPage() {
   const session = useSiswaGuard("ujian");
+  const [data, setData] = useState<(ExamData & { deadline: number }) | null>(null);
+  const [error, setError] = useState("");
 
-  if (!session || session.startedAt === null) {
-    return <SiswaLoading />;
+  useEffect(() => {
+    apiRequest<ExamData>("/api/siswa/ujian")
+      .then((result) => {
+        if (result.exam.status !== "IN_PROGRESS") {
+          updateSiswaSession(() => ({ finishedAt: Date.now() }));
+          return;
+        }
+        // Sisa waktu dari server, jadi jam HP/laptop yang salah tidak berpengaruh.
+        setData({ ...result, deadline: Date.now() + result.exam.remainingSeconds * 1000 });
+      })
+      .catch((err) => setError(err.message));
+  }, []);
+
+  if (error) {
+    return <p className="p-8 text-center text-sm text-red-600">{error}</p>;
   }
 
-  return <ExamRunner session={session} startedAt={session.startedAt} />;
+  if (!session || !data) return <SiswaLoading />;
+
+  return <ExamRunner session={session} data={data} />;
 }
 
 type ExamRunnerProps = {
   session: SiswaSession;
-  startedAt: number;
+  data: ExamData & { deadline: number };
 };
 
-function ExamRunner({ session, startedAt }: ExamRunnerProps) {
-  const { lock } = siswaExam;
-  const questions = siswaQuestions;
+function ExamRunner({ session, data }: ExamRunnerProps) {
+  const { exam, questions, deadline, lock } = data;
+  const countRef = useRef(data.violations);
+  const leavingRef = useRef(false);
+
+  const [answers, setAnswers] = useState<Record<string, string>>(data.answers);
+  const [saveState, setSaveState] = useState("");
+
+  // Jawaban yang belum sampai ke server.
+  const pendingRef = useRef(new Map<string, string>());
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [showNav, setShowNav] = useState(false);
@@ -116,6 +164,7 @@ function ExamRunner({ session, startedAt }: ExamRunnerProps) {
     count: number;
   } | null>(null);
 
+  const [retry, setRetry] = useState(0);
   const finishedRef = useRef(false);
   const lastViolationRef = useRef(0);
   const hasEnteredFullscreenRef = useRef(false);
@@ -140,34 +189,67 @@ function ExamRunner({ session, startedAt }: ExamRunnerProps) {
 
   const question = questions[currentIndex];
   const flagged = new Set(session.flagged);
+  const isMultiple = question.type === "MULTIPLE_ANSWER";
+  const chosen = (answers[question.id] ?? "").split(",").filter(Boolean);
 
-  const answeredCount = questions.filter(
-    (item) => session.answers[item.id] !== undefined
-  ).length;
+  const answeredCount = questions.filter((item) => answers[item.id]).length;
 
   const flaggedCount = flagged.size;
   const unansweredCount = questions.length - answeredCount;
 
-  const selectAnswer = (questionId: number, optionIndex: number) => {
-    updateSiswaSession((current) => {
-      const answers = { ...current.answers };
-
-      // Klik pilihan yang sama lagi = batalkan jawaban
-      if (answers[questionId] === optionIndex) {
-        delete answers[questionId];
-      } else {
-        answers[questionId] = optionIndex;
+  // Dikirim satu per satu supaya urutannya tidak tertukar.
+  const flush = useCallback(() => {
+    queueRef.current = queueRef.current.then(async () => {
+      for (const [questionId, answer] of Array.from(pendingRef.current)) {
+        try {
+          await apiRequest("/api/siswa/jawaban", {
+            method: "PUT",
+            body: JSON.stringify({ questionId, answer }),
+          });
+          if (pendingRef.current.get(questionId) === answer) {
+            pendingRef.current.delete(questionId);
+          }
+        } catch {
+          setSaveState("Belum tersimpan, mencoba lagi...");
+          return;
+        }
       }
-
-      return { answers };
+      setSaveState("Semua jawaban tersimpan");
     });
+    return queueRef.current;
+  }, []);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (pendingRef.current.size) flush();
+    }, 3000);
+    return () => clearInterval(id);
+  }, [flush]);
+
+  const saveAnswer = (questionId: string, answer: string, now = true) => {
+    setAnswers((current) => ({ ...current, [questionId]: answer }));
+    pendingRef.current.set(questionId, answer);
+    setSaveState("Menyimpan...");
+    if (now) flush();
   };
 
-  const toggleFlag = (questionId: number) => {
+  const selectAnswer = (label: string) => {
+    if (isMultiple) {
+      const next = chosen.includes(label)
+        ? chosen.filter((item) => item !== label)
+        : [...chosen, label].sort();
+      saveAnswer(question.id, next.join(","));
+    } else {
+      // Klik pilihan yang sama lagi = batalkan jawaban
+      saveAnswer(question.id, answers[question.id] === label ? "" : label);
+    }
+  };
+
+  const toggleFlag = (number: number) => {
     updateSiswaSession((current) => ({
-      flagged: current.flagged.includes(questionId)
-        ? current.flagged.filter((id) => id !== questionId)
-        : [...current.flagged, questionId],
+      flagged: current.flagged.includes(number)
+        ? current.flagged.filter((id) => id !== number)
+        : [...current.flagged, number],
     }));
   };
 
@@ -181,42 +263,53 @@ function ExamRunner({ session, startedAt }: ExamRunnerProps) {
   // useSiswaGuard otomatis mengarahkan ke /siswa/selesai
   // ==========================================
 
-  const finish = useCallback(() => {
+  const finish = useCallback(async () => {
     if (finishedRef.current) return;
 
     finishedRef.current = true;
+    const timeUp = Date.now() >= deadline;
+
+    try {
+      await flush();
+      if (pendingRef.current.size && !timeUp) {
+        throw new Error("Masih ada jawaban yang belum tersimpan. Cek koneksi, lalu coba lagi.");
+      }
+      await apiRequest("/api/siswa/selesai", { method: "POST" });
+    } catch (error) {
+      finishedRef.current = false;
+      setShowFinish(false);
+      setSaveState(error instanceof Error ? error.message : "Gagal mengumpulkan.");
+      // Waktu habis: dicoba lagi otomatis.
+      if (timeUp) setTimeout(() => setRetry((n) => n + 1), 3000);
+      return;
+    }
 
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     }
 
     updateSiswaSession(() => ({ finishedAt: Date.now() }));
-  }, []);
+  }, [deadline, flush]);
 
   // ==========================================
   // TIMER
   // ==========================================
 
-  const elapsedSeconds = Math.floor((now - startedAt) / 1000);
-
-  const remainingSeconds = Math.max(
-    0,
-    siswaExam.durationMinutes * 60 - elapsedSeconds
-  );
+  const remainingSeconds = Math.max(0, Math.ceil((deadline - now) / 1000));
 
   useEffect(() => {
     if (remainingSeconds <= 0) {
       finish();
     }
-  }, [remainingSeconds, finish]);
+  }, [remainingSeconds, finish, retry]);
 
   // ==========================================
   // EXAM LOCK
   // ==========================================
 
   const registerViolation = useCallback(
-    (type: ViolationType) => {
-      if (finishedRef.current) return;
+    async (type: ViolationType) => {
+      if (finishedRef.current || leavingRef.current) return;
 
       // Satu aksi bisa memicu beberapa event (mis. blur + tab berpindah)
       const time = Date.now();
@@ -225,21 +318,41 @@ function ExamRunner({ session, startedAt }: ExamRunnerProps) {
 
       lastViolationRef.current = time;
 
-      const count = (getSiswaSession()?.violations ?? 0) + 1;
+      let count = countRef.current + 1;
+      let status = "IN_PROGRESS";
 
+      // Kalau ini bisa menutup ujian, kirim dulu jawaban yang tertunda.
+      if (lock.violationAction !== "warning" && count >= lock.violationLimit) {
+        await flush();
+      }
+
+      try {
+        // keepalive: tetap terkirim walau tab sedang disembunyikan.
+        const result = await apiRequest<{ count: number; status: string }>(
+          "/api/siswa/pelanggaran",
+          { method: "POST", keepalive: true, body: JSON.stringify({ type }) }
+        );
+        count = result.count;
+        status = result.status;
+      } catch {
+        // Offline: peringatan tetap ditampilkan.
+      }
+
+      countRef.current = count;
       updateSiswaSession(() => ({ violations: count }));
 
-      if (
-        lock.violationAction === "submit" &&
-        count >= lock.violationLimit
-      ) {
-        finish();
+      if (status !== "IN_PROGRESS") {
+        finishedRef.current = true;
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        }
+        updateSiswaSession(() => ({ finishedAt: Date.now() }));
         return;
       }
 
       setViolation({ type, count });
     },
-    [lock.violationAction, lock.violationLimit, finish]
+    [lock.violationAction, lock.violationLimit, flush]
   );
 
   useEffect(() => {
@@ -250,11 +363,11 @@ function ExamRunner({ session, startedAt }: ExamRunnerProps) {
 
   useEffect(() => {
     const onVisibility = () => {
-      if (lock.tabSwitch && document.hidden) registerViolation("tab");
+      if (lock.tabSwitch && document.hidden) registerViolation("TAB_SWITCH");
     };
 
     const onBlur = () => {
-      if (lock.windowBlur) registerViolation("blur");
+      if (lock.windowBlur) registerViolation("WINDOW_BLUR");
     };
 
     const onFullscreenChange = () => {
@@ -263,23 +376,27 @@ function ExamRunner({ session, startedAt }: ExamRunnerProps) {
         !document.fullscreenElement &&
         hasEnteredFullscreenRef.current
       ) {
-        registerViolation("fullscreen");
+        registerViolation("EXIT_FULLSCREEN");
       }
     };
 
     const onClipboard = (event: Event) => {
       event.preventDefault();
-      registerViolation("copy");
+      registerViolation("COPY");
     };
 
     const onContextMenu = (event: Event) => {
       event.preventDefault();
-      registerViolation("rightClick");
+      registerViolation("RIGHT_CLICK");
     };
 
     // Mencegah refresh/tutup tab yang tidak disengaja
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!finishedRef.current) event.preventDefault();
+      if (finishedRef.current) return;
+      event.preventDefault();
+      // Refresh halaman tidak dihitung sebagai pindah tab.
+      leavingRef.current = true;
+      setTimeout(() => (leavingRef.current = false), 3000);
     };
 
     document.addEventListener("visibilitychange", onVisibility);
@@ -331,7 +448,7 @@ function ExamRunner({ session, startedAt }: ExamRunnerProps) {
   const navProps = {
     questions,
     currentIndex,
-    answers: session.answers,
+    answers,
     flagged,
     onSelect: goTo,
   };
@@ -348,7 +465,7 @@ function ExamRunner({ session, startedAt }: ExamRunnerProps) {
 
             <div className="min-w-0">
               <h1 className="truncate text-sm font-bold sm:text-base">
-                {siswaExam.subject} - Kelas {siswaExam.className}
+                {exam.subject} - Kelas {exam.className}
               </h1>
 
               <p className="truncate text-xs text-blue-200">
@@ -390,10 +507,10 @@ function ExamRunner({ session, startedAt }: ExamRunnerProps) {
             </p>
 
             <button
-              onClick={() => toggleFlag(question.id)}
-              aria-pressed={flagged.has(question.id)}
+              onClick={() => toggleFlag(question.number)}
+              aria-pressed={flagged.has(question.number)}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
-                flagged.has(question.id)
+                flagged.has(question.number)
                   ? "border-[#F59E42] bg-[#FFF2E6] text-[#D97706]"
                   : "border-[#DCE6F0] text-slate-500 hover:bg-slate-50"
               }`}
@@ -403,18 +520,50 @@ function ExamRunner({ session, startedAt }: ExamRunnerProps) {
             </button>
           </div>
 
-          <p className="mt-5 text-base leading-relaxed sm:text-lg">
-            {question.text}
-          </p>
+          {question.passage && (
+            <div className="mt-4 rounded-xl bg-[#F8FAFD] p-4 text-sm leading-relaxed whitespace-pre-wrap">
+              <MathText text={question.passage.text} />
+              {question.passage.images.map((id) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={id} src={`/api/siswa/gambar/${id}`} alt="Gambar bacaan" className="mt-3 max-w-full rounded-lg" />
+              ))}
+            </div>
+          )}
+
+          <div className="mt-5 text-base leading-relaxed whitespace-pre-wrap sm:text-lg">
+            <MathText text={question.text} />
+          </div>
+
+          {question.images.map((id) => (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img key={id} src={`/api/siswa/gambar/${id}`} alt="Gambar soal" className="mt-3 max-w-full rounded-lg" />
+          ))}
+
+          {isMultiple && (
+            <p className="mt-3 text-xs text-slate-400">Boleh pilih lebih dari satu jawaban.</p>
+          )}
+
+          {question.options.length === 0 && (
+            <textarea
+              key={question.id}
+              value={answers[question.id] ?? ""}
+              onChange={(e) => saveAnswer(question.id, e.target.value, false)}
+              onBlur={() => flush()}
+              rows={6}
+              maxLength={10000}
+              placeholder="Tulis jawabanmu di sini"
+              className="mt-6 w-full rounded-xl border border-slate-200 bg-[#F8FAFD] p-4 text-sm outline-none focus:border-[#15395D]"
+            />
+          )}
 
           <div className="mt-6 space-y-3">
-            {question.options.map((option, index) => {
-              const selected = session.answers[question.id] === index;
+            {question.options.map((option) => {
+              const selected = chosen.includes(option.label);
 
               return (
                 <button
-                  key={option}
-                  onClick={() => selectAnswer(question.id, index)}
+                  key={option.label}
+                  onClick={() => selectAnswer(option.label)}
                   aria-pressed={selected}
                   className={`flex w-full items-center gap-3 rounded-xl border p-3.5 text-left transition sm:p-4 ${
                     selected
@@ -429,14 +578,18 @@ function ExamRunner({ session, startedAt }: ExamRunnerProps) {
                         : "bg-[#F2F6FB] text-slate-500"
                     }`}
                   >
-                    {OPTION_LABELS[index]}
+                    {option.label}
                   </span>
 
-                  <span className="text-sm sm:text-base">{option}</span>
+                  <span className="text-sm sm:text-base">
+                    <MathText text={option.text} />
+                  </span>
                 </button>
               );
             })}
           </div>
+
+          <p role="status" className="mt-4 text-xs text-slate-400">{saveState}</p>
 
           {/* PREV / NEXT */}
           <div className="mt-6 flex items-center justify-between gap-3 border-t border-[#EEF2F7] pt-5">
@@ -670,9 +823,9 @@ function ExamRunner({ session, startedAt }: ExamRunnerProps) {
 // ==========================================
 
 type QuestionNavProps = {
-  questions: { id: number }[];
+  questions: { id: string; number: number }[];
   currentIndex: number;
-  answers: Record<number, number>;
+  answers: Record<string, string>;
   flagged: Set<number>;
   onSelect: (index: number) => void;
 };
@@ -688,8 +841,8 @@ function QuestionNav({
     <div className="grid grid-cols-5 gap-2 sm:grid-cols-8 lg:grid-cols-5">
       {questions.map((item, index) => {
         const isCurrent = index === currentIndex;
-        const isFlagged = flagged.has(item.id);
-        const isAnswered = answers[item.id] !== undefined;
+        const isFlagged = flagged.has(item.number);
+        const isAnswered = !!answers[item.id];
 
         const tone = isFlagged
           ? "border-[#F59E42] bg-[#F59E42] text-white"
