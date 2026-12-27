@@ -4,7 +4,7 @@ import { getPool } from "@/lib/db";
 import { getImportUser } from "@/lib/import/auth";
 import { BATAS, SEKARANG } from "@/lib/siswa-ujian";
 
-/** Hanya POKJA atau pembuat ujian. */
+/** POKJA, pembuat ujian, atau guru pengampu. */
 async function cekAkses(request: Request) {
   const user = await getImportUser();
   if (!user) return { error: NextResponse.json({ message: "Silakan login" }, { status: 401 }) };
@@ -21,8 +21,8 @@ async function cekAkses(request: Request) {
      FROM exams e
      LEFT JOIN subjects s ON s.id = e.subject_id
      LEFT JOIN classes c ON c.id = e.class_id
-     WHERE e.id = ? AND (? = 'POKJA' OR e.created_by = ?)`,
-    [id, user.role, user.id]
+     WHERE e.id = ? AND (? = 'POKJA' OR e.created_by = ? OR e.teacher_id = ?)`,
+    [id, user.role, user.id, user.id]
   );
 
   return rows[0]

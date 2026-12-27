@@ -94,7 +94,7 @@ export async function GET(request: Request) {
         END AS type,
         e.exam_type AS examType,
         e.status AS publishStatus,
-        (e.created_by = ? OR ? = 'POKJA') AS bolehLihatToken,
+        (e.created_by = ? OR e.teacher_id = ? OR ? = 'POKJA') AS bolehLihatToken,
         e.description,
         e.duration_minutes AS duration,
         (SELECT COUNT(*) FROM questions q WHERE q.exam_id = e.id) AS totalQuestions,
@@ -121,7 +121,7 @@ export async function GET(request: Request) {
       WHERE ${id ? "e.id = ?" : "(e.status <> 'DRAFT' OR ? = 'POKJA' OR e.created_by = ?)"}
       ORDER BY e.start_at
       `,
-      id ? [user.id, user.role, id] : [user.id, user.role, user.role, user.id]
+      id ? [user.id, user.id, user.role, id] : [user.id, user.id, user.role, user.role, user.id]
     );
 
     if (!id) return NextResponse.json(rows);
@@ -130,7 +130,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ message: "Ujian tidak ditemukan" }, { status: 404 });
     }
     const ujian = rows[0];
-    // Token hanya dikirim ke POKJA atau pembuat ujian.
+    // Link hanya untuk POKJA, pembuat ujian, atau guru pengampunya.
     const token =
       ujian.publishStatus === "PUBLISHED" && Number(ujian.bolehLihatToken)
         ? await pastikanToken(String(ujian.id))

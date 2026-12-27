@@ -14,6 +14,14 @@ type Jadwal = {
   sisaDetik: number;
 };
 
+function formatSisa(total: number) {
+  const hari = Math.floor(total / 86400);
+  const jam = [Math.floor(total / 3600) % 24, Math.floor(total / 60) % 60, total % 60]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+  return hari ? `${hari} hari ${jam}` : jam;
+}
+
 /** Pintu masuk siswa dari link ujian. */
 export default function LinkUjianPage() {
   return (
@@ -28,6 +36,18 @@ function BukaLink() {
   const { kode } = useParams<{ kode: string }>();
   const [error, setError] = useState("");
   const [tunggu, setTunggu] = useState<Jadwal | null>(null);
+
+  const [sisa, setSisa] = useState(0);
+
+  // Hitung mundur memakai sisa detik dari server, bukan jam HP/laptop siswa.
+  useEffect(() => {
+    if (!tunggu) return;
+    const target = Date.now() + tunggu.sisaDetik * 1000;
+    const hitung = () => setSisa(Math.max(0, Math.ceil((target - Date.now()) / 1000)));
+    hitung();
+    const id = setInterval(hitung, 1000);
+    return () => clearInterval(id);
+  }, [tunggu]);
 
   useEffect(() => {
     const token = String(kode).toUpperCase();
@@ -69,6 +89,10 @@ function BukaLink() {
             <h1 className="mt-5 text-xl font-bold text-[#15395D]">Ujian Belum Dimulai</h1>
             <p className="mt-2 text-sm text-slate-500">
               {tunggu.subject} - Kelas {tunggu.className}
+            </p>
+            <p className="mt-5 text-xs text-slate-400">Dimulai dalam</p>
+            <p role="timer" className="mt-1 text-4xl font-bold tabular-nums text-[#15395D]">
+              {formatSisa(sisa)}
             </p>
             <p className="mt-4 rounded-xl bg-[#F8FAFD] px-4 py-3 text-sm font-semibold text-[#15395D]">
               Mulai {tunggu.mulai} WIB

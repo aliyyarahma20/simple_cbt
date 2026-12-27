@@ -130,7 +130,13 @@ export default function ExamDetailClient({ id }: ExamDetailClientProps) {
               </div>
               <h2 className="text-xl font-bold text-[#15395D] sm:text-2xl">{exam.subject}</h2>
               <p className="mt-1 text-sm text-slate-500">Kelas {exam.className}</p>
-              {exam.token && <LinkUjian kode={exam.token} />}
+              {exam.token ? (
+                <LinkUjian kode={exam.token} />
+              ) : (
+                <p className="mt-3 text-xs text-slate-400">
+                  Link siswa muncul setelah soal ditambahkan dan pengaturan Exam Lock disimpan.
+                </p>
+              )}
             </div>
           </div>
 

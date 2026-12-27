@@ -344,6 +344,12 @@ export default function EditExamClient({
     }
   };
 
+  // Exam Lock baru bisa dibuka kalau informasi lengkap DAN sudah ada soal.
+  const lockTabOpen = infoSavedComplete && questions.length > 0;
+  const lockTabHint = !infoSavedComplete
+    ? "Lengkapi dan simpan Informasi Ujian terlebih dahulu."
+    : "Tambahkan minimal 1 soal terlebih dahulu.";
+
   const calculatedEnd = calculateEndTime(exam.startTime, exam.duration);
   const computedEndTime = calculatedEnd.time;
 
@@ -489,7 +495,10 @@ export default function EditExamClient({
             {tabs.map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
-              const locked = tab.id === "soal" && ready && !infoSavedComplete;
+              const locked =
+                ready &&
+                ((tab.id === "soal" && !infoSavedComplete) ||
+                  (tab.id === "exam-lock" && !lockTabOpen));
 
               return (
                 <button
@@ -497,16 +506,20 @@ export default function EditExamClient({
                   onClick={() => {
                     if (locked) {
                       alert(
-                        "Lengkapi dan simpan Informasi Ujian terlebih dahulu sebelum mengelola soal."
+                        tab.id === "exam-lock"
+                          ? lockTabHint
+                          : "Lengkapi dan simpan Informasi Ujian terlebih dahulu sebelum mengelola soal."
                       );
-                      setActiveTab("informasi");
+                      setActiveTab(infoSavedComplete ? "soal" : "informasi");
                       return;
                     }
                     setActiveTab(tab.id);
                   }}
                   title={
                     locked
-                      ? "Lengkapi dan simpan Informasi Ujian terlebih dahulu"
+                      ? tab.id === "exam-lock"
+                        ? lockTabHint
+                        : "Lengkapi dan simpan Informasi Ujian terlebih dahulu"
                       : undefined
                   }
                   className={`flex min-w-0 flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-1 sm:px-3 py-3 text-center text-[10px] sm:text-sm font-medium transition ${
@@ -860,7 +873,13 @@ export default function EditExamClient({
         )}
 
         {/* EXAM LOCK */}
-        {activeTab === "exam-lock" && (
+        {activeTab === "exam-lock" && !lockTabOpen && (
+          <section className="rounded-[20px] border border-amber-200 bg-amber-50 p-6 text-center text-sm text-amber-800">
+            {ready ? lockTabHint : "Memuat data ujian..."}
+          </section>
+        )}
+
+        {activeTab === "exam-lock" && lockTabOpen && (
           <div className="space-y-5">
             {/* MAIN TOGGLE */}
             <section className="rounded-[20px] border border-[#E5EDF5] bg-white p-5 shadow-sm sm:p-6">
@@ -1115,7 +1134,7 @@ export default function EditExamClient({
 
           <button
             onClick={handleSave}
-            disabled={saving || (activeTab === "exam-lock" ? !lockReady : !ready)}
+            disabled={saving || (activeTab === "exam-lock" ? !lockReady || !lockTabOpen : !ready)}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#15395D] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#102F4D] disabled:opacity-50"
           >
             <Save size={17} />
