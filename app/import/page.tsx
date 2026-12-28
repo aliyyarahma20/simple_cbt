@@ -373,6 +373,38 @@ function ImportPageContent() {
     return { total, sudah };
   }
 
+  function resetHalaman(ikutHasil = true) {
+    setFile(null);
+    setPreview(null);
+    if (ikutHasil) setResults(null);
+    setIdentitasValues({});
+    setIdentitasOptions({
+      subjects: [],
+      classes: [],
+      teachers: [],
+    });
+    setMarks({});
+    setQueue(null);
+    setError("");
+    if (inputRef.current) {
+      inputRef.current.value = "";
+    }
+  }
+
+  useEffect(() => {
+    const onPageShow = (e: PageTransitionEvent) => {
+      // Jika browser memulihkan halaman dari bfcache (tombol back/forward)
+      if (e.persisted) resetHalaman();
+    };
+
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener("pageshow", onPageShow);
+      // Bersihkan state saat keluar dari halaman impor
+      resetHalaman();
+    };
+  }, []);
+
   const jumlahDitandai = Object.values(marks).filter((v) => v === "flag").length;
 
   async function submitImport(
@@ -435,7 +467,9 @@ function ImportPageContent() {
           setQueue([0]);
         }
       } else {
-        setResults((data as SaveResponse).hasil);
+        const hasilSimpan = (data as SaveResponse).hasil;
+        resetHalaman(false); // bersihkan file & preview, sisakan results
+        setResults(hasilSimpan);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Terjadi kesalahan.");
@@ -486,6 +520,7 @@ function ImportPageContent() {
             className="imp-back"
             aria-label="Kembali"
             onClick={() => {
+              resetHalaman();
               if (targetExamId) {
                 router.push(
                   `/ujian/${encodeURIComponent(targetExamId)}/edit?tab=soal`
@@ -539,6 +574,7 @@ function ImportPageContent() {
             onChange={(event) => {
               const selected = event.currentTarget.files?.[0] ?? null;
 
+              resetHalaman();
               setFile(selected);
               setPreview(null);
               setResults(null);
@@ -699,7 +735,7 @@ function ImportPageContent() {
                         {progres(index).sudah > 0 ? "Lanjut periksa" : "Periksa soal"}
                       </button>
                       <span className="imp-chip neutral">
-                        {item.butir?.filter((b) => b.peringatan?.length).length ?? 0} butir bercatatan
+                        {item.butir?.filter((b) => b.peringatan?.length).length ?? 0} butir perlu ditinjau
                       </span>
                     </div>
                   )}
@@ -775,6 +811,14 @@ function ImportPageContent() {
                 Kembali ke Kelola Soal
               </Link>
             )}
+
+            <button
+              type="button"
+              className="imp-btn line block"
+              onClick={() => resetHalaman()}
+            >
+              Impor file lain
+            </button>
           </section>
         )}
       </div>

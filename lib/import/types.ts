@@ -90,6 +90,9 @@ export interface PratinjauFile {
   ringkasan?: RingkasanSoal;
   catatan: string[];
   butir?: ItemPeriksa[];
+  start_at?: string | null;
+  end_at?: string | null;
+  duration_minutes?: number | null;
 }
 
 export interface HasilSimpan {

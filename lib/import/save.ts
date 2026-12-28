@@ -212,9 +212,8 @@ async function hapusGambarLokal(
   }
 }
 
-export function keRingkasan(
-  f: ParserFile
-): PratinjauFile {
+export function keRingkasan(f: ParserFile): PratinjauFile {
+  const exam = f.rows?.exams?.[0];
   return {
     file: f.file,
     level: f.level,
@@ -223,10 +222,10 @@ export function keRingkasan(
     kelas: f.meta?.kelas?.nilai ?? null,
     jenis: f.meta?.jenis?.nilai ?? null,
     guru: f.meta?.guru?.nilai ?? null,
-    catatan: [
-      ...(f.errors ?? []),
-      ...(f.warnings ?? []),
-    ],
+    start_at: exam?.start_at ?? null,
+    end_at: exam?.end_at ?? null,
+    duration_minutes: exam?.duration_minutes ?? null,
+    catatan: [...(f.errors ?? []), ...(f.warnings ?? [])],
     ringkasan: f.ringkasan,
     butir: keButir(f),
   };
@@ -299,12 +298,21 @@ export async function simpanSatu(
       };
     }
 
+    const keMysqlDateTime = (val?: string | null) => {
+      if (!val) return null;
+      const s = val.trim().replace("T", " ");
+      return s.length === 16 ? `${s}:00` : s;
+    };
+
     exam.subject_id = identitas?.subject_id || null;
     exam.class_id = identitas?.class_id || null;
     exam.teacher_id = identitas?.teacher_id || null;
     exam.exam_type = jenis;
-    exam.duration_minutes = exam.duration_minutes || 90;
-  }
+    exam.start_at = keMysqlDateTime(identitas?.start_at || exam.start_at);
+    exam.end_at = keMysqlDateTime(identitas?.end_at || exam.end_at);
+    exam.duration_minutes =
+      Number(identitas?.duration_minutes) || exam.duration_minutes || 90;
+      }
 
   // Validasi bacaan.
   const errorBacaan = (f.errors ?? []).filter(

@@ -405,7 +405,7 @@ def cari_sheet_soal(wb):
     return wb.active
 
 def baca_identitas_xlsx(ws, header_row):
-    """Blok identitas di atas tabel: guru, kelas, mapel, jenis ujian, durasi + judul (jenis, tahun ajaran, semester)."""
+    """Blok identitas di atas tabel: guru, kelas, mapel, jenis ujian, tanggal, waktu, durasi + judul."""
     info, judul = {}, None
     for r in range(1, header_row):
         for c in ws[r]:
@@ -416,6 +416,8 @@ def baca_identitas_xlsx(ws, header_row):
             elif re.search(r"mata pelajaran|\bmapel\b", tn):   kunci = "mapel"
             elif re.match(r"jenis\b", tn):                     kunci = "jenis"
             elif re.search(r"\bdurasi\b", tn):                 kunci = "durasi"
+            elif re.search(r"\b(hari|tanggal|tgl)\b", tn):     kunci = "tanggal"
+            elif re.search(r"\b(waktu|jam)\b", tn):            kunci = "waktu"
             else:
                 if judul is None and len(tn) > 10: judul = t
                 continue
@@ -768,7 +770,7 @@ def deteksi_kelas(teks):
     tt = " " + t + " "
     for kode, al in JURUSAN.items():                                                     # nama panjang jurusan
         if any(f" {norm(a)} " in tt for a in al): return f"{tingkat} {kode}", 1.0
-    if " umum " in tt or " semua jurusan " in tt: return f"{tingkat} SEMUA", 1.0
+        if " umum " in tt or " semua " in tt: return f"{tingkat} SEMUA", 1.0
     return tingkat, 0.6
 
 def deteksi_jenis(teks):
@@ -840,22 +842,41 @@ def deteksi_guru(rel, daftar, mentah=False):
     return None, 0.0, []
 
 
+def kunci_info(label):
+    t = _n(label)
+    if re.search(r"\b(guru|pengampu)\b", t): return "guru"
+    if re.match(r"(soal )?kelas\b", t): return "kelas"
+    if re.search(r"mata pelajaran|\bmapel\b", t): return "mapel"
+    if re.match(r"jenis\b", t): return "jenis"
+    if re.search(r"\bdurasi\b", t): return "durasi"
+    if re.search(r"\b(hari|tanggal|tgl)\b", t): return "tanggal"
+    if re.search(r"\b(waktu|jam)\b", t): return "waktu"
+    return t
+
+def info_dari_judul(judul, info):
+    info["judul"] = judul
+    if m := re.search(r"(\d{4})\s*[-/]\s*(\d{4})", judul): info["tahun_ajaran"] = f"{m[1]}-{m[2]}"
+    if m := re.search(r"\b(ganjil|genap)\b", judul, re.I): info["semester"] = m[1].capitalize()
+
 def baca_info(path):
     """Blok [INFO] di Word, atau sheet 'Info' di Excel. Kosong kalau tidak ada."""
     info = {}
-    if path.endswith(".docx"):
+    if path.lower().endswith(".docx"):
         aktif = False
         for p in Document(path).paragraphs:
             t = p.text.strip()
             if t.upper() == "[INFO]": aktif = True; continue
             if t.upper() == "[/INFO]": break
-            if aktif and ":" in t:
-                k, v = t.split(":", 1); info[k.strip().lower()] = v.strip()
+            if not aktif or not t: continue
+            if ":" in t:
+                k, v = t.split(":", 1); info[kunci_info(k)] = v.strip()
+            else:
+                info_dari_judul(t, info)
     else:
         wb = load_workbook(path)
         if "Info" in wb.sheetnames:
             for r in wb["Info"].iter_rows(values_only=True):
-                if r[0] and r[1] is not None: info[str(r[0]).strip().lower()] = str(r[1]).strip()
+                if r[0] and r[1] is not None: info[kunci_info(r[0])] = str(r[1]).strip()
         ws = cari_sheet_soal(wb)                       # identitas di blok atas tabel (template sekolah)
         hr, _ = cari_header(ws)
         if hr:
@@ -882,70 +903,169 @@ def tentukan_level(n_soal, errs, meta, warn):
     if warn or any(m["conf"] < 0.9 for m in meta.values()): return "YELLOW"
     return "GREEN"
 
+BULAN_ID = {
+    "januari": 1, "jan": 1,
+    "februari": 2, "feb": 2,
+    "maret": 3, "mar": 3,
+    "april": 4, "apr": 4,
+    "mei": 5, "may": 5,
+    "juni": 6, "jun": 6,
+    "juli": 7, "jul": 7,
+    "agustus": 8, "agu": 8, "agt": 8, "aug": 8,
+    "september": 9, "sep": 9, "sept": 9,
+    "oktober": 10, "okt": 10, "oct": 10,
+    "november": 11, "nov": 11,
+    "desember": 12, "des": 12, "dec": 12,
+}
+
+def parse_tanggal_id(raw):
+    """'Senin, 28 Desember 2026' atau '28/12/2026' -> '2026-12-28'."""
+    if not raw:
+        return None
+    s = str(raw).strip()
+    # Format: [Hari,] 28 Desember 2026
+    m = re.search(r"(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})", s)
+    if m and m[2].lower() in BULAN_ID:
+        return f"{int(m[3]):04d}-{BULAN_ID[m[2].lower()]:02d}-{int(m[1]):02d}"
+    # Format: 28-12-2026 atau 28/12/2026
+    m = re.search(r"(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})", s)
+    if m:
+        return f"{int(m[3]):04d}-{int(m[2]):02d}-{int(m[1]):02d}"
+    # Format ISO: 2026-12-28
+    m = re.search(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    if m:
+        return f"{int(m[1]):04d}-{int(m[2]):02d}-{int(m[3]):02d}"
+    return None
+
+def parse_waktu_rentang(raw):
+    """'08:00 - 10:00' atau '08.00 - 10.00' -> ('08:00', '10:00')."""
+    if not raw:
+        return None, None
+    jam = re.findall(r"(\d{1,2})[:.](\d{2})", str(raw))
+    if len(jam) >= 2:
+        return f"{int(jam[0][0]):02d}:{jam[0][1]}", f"{int(jam[1][0]):02d}:{jam[1][1]}"
+    if len(jam) == 1:
+        return f"{int(jam[0][0]):02d}:{jam[0][1]}", None
+    return None, None
+
 def to_rows(paket, meta, info, level, warn, job_id, uploaded_by="<UUID_AKUN_LOGIN>", owner=None):
     """paket = {"sumber": ..., "soal": [...], "bacaan": [...]}.
     Satu bacaan -> satu baris question_passages; setiap soal dalam rentangnya mendapat questions.passage_id."""
     exam_id, batch_id = str(uuid.uuid4()), str(uuid.uuid4())
-    soal = paket["soal"]; bacaan = paket.get("bacaan") or []
+    soal = paket["soal"]
+    bacaan = paket.get("bacaan") or []
     errs = validasi(soal, bacaan)
     gagal = {int(m[1]) for e in errs if (m := re.match(r"No (\d+):", e))}
-    base = os.path.basename(paket["sumber"]); ext = os.path.splitext(base)[1][1:].lower()
+    base = os.path.basename(paket["sumber"])
+    ext = os.path.splitext(base)[1][1:].lower()
     mp, kl, jn = (meta[k]["nilai"] for k in ("mapel", "kelas", "jenis"))
     judul = " - ".join(x for x in (mp, jn, kl) if x) or os.path.splitext(base)[0]
     dur = int(info["durasi"]) if str(info.get("durasi", "")).isdigit() else None
+    tgl = parse_tanggal_id(info.get("tanggal"))
+    jam_mulai, jam_selesai = parse_waktu_rentang(info.get("waktu"))
+    start_at = f"{tgl}T{jam_mulai}" if (tgl and jam_mulai) else None
+    end_at = f"{tgl}T{jam_selesai}" if (tgl and jam_selesai) else None
 
-    exam = {"id": exam_id, "title": judul,
-            "description": f"Mapel: {mp or '-'} ({SUBJECT_KATEGORI.get(mp, '-')}); Kelas: {kl or '-'}; TA: {info.get('tahun_ajaran', '-')} {info.get('semester', '')}; Sumber: {paket['sumber']}",
-            "exam_type": ENUM["exam_type"].get(jn, "OTHER"), "start_at": None, "end_at": None,
-            "duration_minutes": dur, "status": ENUM["exam_status"], "created_by": owner or "<PILIH_GURU_PEMILIK>"}
-    batch = {"id": batch_id, "exam_id": exam_id, "uploaded_by": uploaded_by, "file_name": base,
-             "file_type": ENUM["file_type_doc"].get(ext), "storage_path": f"imports/{batch_id}/{base}",
-             "status": ENUM["import_status"], "total_questions": len(soal),
-             "success_count": len(soal) - len(gagal), "failed_count": len(gagal),
-             "error_message": "; ".join(errs) or None}
-    if MODE_DB_BARU:
-        exam["subject_id"] = mp          # nanti diganti id dari tabel subjects
-        batch.update({"job_id": job_id, "source_path": paket["sumber"], "detected": meta,
-                      "warnings": warn, "review_level": level})
+    exam = {
+        "id": exam_id,
+        "title": judul,
+        "description": info.get("judul") or None,
+        "exam_type": ENUM["exam_type"].get(jn, "OTHER"),
+        "start_at": start_at,
+        "end_at": end_at,
+        "duration_minutes": dur,
+        "status": ENUM["exam_status"],
+        "created_by": owner or "<PILIH_GURU_PEMILIK>",
+        "subject_id": None,
+        "class_id": None,
+        "teacher_id": None,
+    }
+
+    batch = {
+        "id": batch_id,
+        "exam_id": exam_id,
+        "uploaded_by": uploaded_by,
+        "file_name": base,
+        "file_type": ENUM["file_type_doc"].get(ext),
+        "storage_path": None,  # save.ts selalu menyimpan null
+        "status": ENUM["import_status"],
+        "total_questions": len(soal),
+        "success_count": len(soal) - len(gagal),
+        "failed_count": len(gagal),
+        "error_message": "; ".join(errs) or None,
+    }
+
     rows = {
         "exams": [exam],
         "import_batches": [batch],
         "question_passages": [],
         "questions": [],
         "question_options": [],
-        "question_files": []
+        "question_files": [],
+        "passage_files": [],  # selalu diinisialisasi agar konsisten dengan save.ts
     }
 
     # ---- bacaan: satu record per bacaan yang benar-benar punya soal ----
     dipakai = {s.get("bacaan_id") for s in soal if s.get("bacaan_id")}
     passage_ids = {}
-    for no, b in enumerate(sorted((b for b in bacaan if b["id"] in dipakai), key=lambda b: (b["mulai"], b["akhir"])), 1):
+    for no, b in enumerate(
+        sorted((b for b in bacaan if b["id"] in dipakai), key=lambda b: (b["mulai"], b["akhir"])),
+        1,
+    ):
         pid = str(uuid.uuid4())
         passage_ids[b["id"]] = pid
         rows["question_passages"].append({
-            "id": pid, "exam_id": exam_id, "passage_number": no, "passage_text": isi_rumus(b["teks"], b["rumus"]),
-            "start_question_number": b["mulai"], "end_question_number": b["akhir"],
+            "id": pid,
+            "exam_id": exam_id,
+            "passage_number": no,
+            "passage_text": isi_rumus(b["teks"], b["rumus"]),
+            "start_question_number": b["mulai"],
+            "end_question_number": b["akhir"],
         })
-        for fn_ in b["gambar"]:      # tabel passage_files hanya muncul bila ada gambar bacaan
-            rows.setdefault("passage_files", []).append({
-                "id": str(uuid.uuid4()), "passage_id": pid, "file_type": ENUM["file_type_img"],
-                "file_name": fn_, "storage_path": f"passages/{exam_id}/{fn_}"})
+        for fn_ in b["gambar"]:
+            rows["passage_files"].append({
+                "id": str(uuid.uuid4()),
+                "passage_id": pid,
+                "file_type": ENUM["file_type_img"],
+                "file_name": fn_,
+                "storage_path": None,  # diisi simpanGambarLokal() di save.ts
+            })
 
     for s in soal:
         qid = str(uuid.uuid4())
-        q = {"id": qid, "exam_id": exam_id, "import_batch_id": batch_id, "question_number": s["no"],
-             "question_type": {"ESAI": ENUM["question_type_esai"], "PGK": ENUM["question_type_pgk"]}.get(
-                 str(s.get("jenis", "PG")).upper(), ENUM["question_type"]),
-             "question_text": isi_rumus(s["soal"], s["rumus"]),
-             "correct_answer": s["kunci"], "points": 1,
-             "passage_id": passage_ids.get(s.get("bacaan_id"))}
-        if MODE_DB_BARU: q.update({"needs_review": s["no"] in gagal, "import_warnings": [e for e in errs if e.startswith(f"No {s['no']}:")]})
+        q = {
+            "id": qid,
+            "exam_id": exam_id,
+            "import_batch_id": batch_id,
+            "question_number": s["no"],
+            "question_type": {
+                "ESAI": ENUM["question_type_esai"],
+                "PGK": ENUM["question_type_pgk"],
+            }.get(str(s.get("jenis", "PG")).upper(), ENUM["question_type"]),
+            "question_text": isi_rumus(s["soal"], s["rumus"]),
+            "correct_answer": s["kunci"],
+            "points": 1,
+            "passage_id": passage_ids.get(s.get("bacaan_id")),
+        }
         rows["questions"].append(q)
+
         for lab, txt in s["opsi"].items():
-            rows["question_options"].append({"id": str(uuid.uuid4()), "question_id": qid, "option_label": lab, "option_text": isi_rumus(txt, s["rumus"])})
+            rows["question_options"].append({
+                "id": str(uuid.uuid4()),
+                "question_id": qid,
+                "option_label": lab,
+                "option_text": isi_rumus(txt, s["rumus"]),
+            })
+
         for fn_ in s["gambar"]:
-            rows["question_files"].append({"id": str(uuid.uuid4()), "question_id": qid, "file_type": ENUM["file_type_img"],
-                                           "file_name": fn_, "storage_path": f"questions/{exam_id}/{fn_}"})
+            rows["question_files"].append({
+                "id": str(uuid.uuid4()),
+                "question_id": qid,
+                "file_type": ENUM["file_type_img"],
+                "file_name": fn_,
+                "storage_path": None,  # diisi simpanGambarLokal() di save.ts
+            })
+
     return rows
 
 def cek_integritas(semua_rows):
@@ -1076,8 +1196,13 @@ def proses_file(path, rel, daftar_guru, mode="POKJA", uploader_id="<UUID_AKUN_LO
         hasil["rows"] = to_rows({"sumber": rel, "soal": data, "bacaan": bacaan}, meta, info, level, warn, job_id,
                                 uploaded_by=uploader_id, owner=owner)
     if sertakan_gambar:
-        hasil["images"] = {f: base64.b64encode(open(os.path.join(img_dir, f), "rb").read()).decode()
-                           for f in os.listdir(img_dir)}
+        images = {}
+        for f in os.listdir(img_dir):
+            full_path = os.path.join(img_dir, f)
+            if os.path.isfile(full_path):
+                with open(full_path, "rb") as img_f:
+                    images[f] = base64.b64encode(img_f.read()).decode("ascii")
+        hasil["images"] = images
     return hasil
 
 

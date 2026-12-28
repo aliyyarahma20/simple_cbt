@@ -45,6 +45,9 @@ export type FileUntukPeriksa = {
   kelas?: string | null;
   jenis?: string | null;
   guru?: string | null;
+  start_at?: string | null;        // format "YYYY-MM-DDTHH:mm"
+  end_at?: string | null;
+  duration_minutes?: number | null;
   butir?: ItemPeriksa[];
 };
 
@@ -59,6 +62,9 @@ export type PilihanIdentitas = {
   class_id: string;
   exam_type: "" | "UTS" | "UAS" | "DAILY" | "OTHER";
   teacher_id: string;
+  start_at?: string;
+  end_at?: string;
+  duration_minutes?: string;
 };
 
 export type IdentitasPerFile = Record<number, PilihanIdentitas>;
@@ -255,6 +261,9 @@ export default function PeriksaSoal({
     class_id: "",
     exam_type: "",
     teacher_id: "",
+    start_at: "",
+    end_at: "",
+    duration_minutes: "",
   };
   const kosong = [
     !identitas.subject_id && "Mata pelajaran",
@@ -313,7 +322,14 @@ export default function PeriksaSoal({
                 <Identitas
                   options={identitasOptions}
                   values={identitas}
-                  detected={{ subject: file.mapel, className: file.kelas, teacher: file.guru }}
+                  detected={{
+                    subject: file.mapel,
+                    className: file.kelas,
+                    teacher: file.guru,
+                    start_at: file.start_at,
+                    end_at: file.end_at,
+                    duration_minutes: file.duration_minutes,
+                  }}
                   onChange={(field, value) => {
                     setIdOpen(true);
                     onIdentitasChange(fi, field, value);
@@ -716,6 +732,9 @@ function Identitas({
     subject?: string | null;
     className?: string | null;
     teacher?: string | null;
+    start_at?: string | null;
+    end_at?: string | null;
+    duration_minutes?: number | null;
   };
   onChange: (
     field: keyof PilihanIdentitas,
@@ -852,6 +871,41 @@ function Identitas({
             label: teacher.full_name,
           }))}
           onChange={(v) => onChange("teacher_id", v)}
+        />
+      </div>
+
+      <div>
+        <label style={labelStyle}>Waktu mulai</label>
+        <input
+          type="datetime-local"
+          value={values.start_at || detected?.start_at || ""}
+          onChange={(e) => onChange("start_at", e.target.value)}
+          style={fieldStyle}
+        />
+      </div>
+
+      <div>
+        <label style={labelStyle}>Waktu selesai</label>
+        <input
+          type="datetime-local"
+          value={values.end_at || detected?.end_at || ""}
+          onChange={(e) => onChange("end_at", e.target.value)}
+          style={fieldStyle}
+        />
+      </div>
+
+      <div>
+        <label style={labelStyle}>Durasi (menit)</label>
+        <input
+          type="number"
+          min={1}
+          placeholder="90"
+          value={
+            values.duration_minutes ||
+            (detected?.duration_minutes != null ? String(detected.duration_minutes) : "")
+          }
+          onChange={(e) => onChange("duration_minutes", e.target.value)}
+          style={fieldStyle}
         />
       </div>
 
