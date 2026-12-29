@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Folder, FileText, Search, Upload } from "lucide-react";
+import { Folder, FileText, Inbox, Search, Upload } from "lucide-react";
 
 type Berkas = {
   id: string;
@@ -13,9 +13,34 @@ type Berkas = {
   total: number;
 };
 
+const buttonClass =
+  "mt-5 inline-flex items-center justify-center gap-2 rounded-xl bg-[#15395D] px-5 py-3 text-sm font-medium text-white transition hover:bg-[#0F2C49]";
+
+// Kartu kosong, tampilannya disamakan dengan halaman Ujian
+function EmptyState({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col items-center rounded-2xl border border-[#E5EDF5] bg-white px-6 py-14 text-center">
+      <div className="flex h-[72px] w-[72px] items-center justify-center rounded-full bg-slate-100">
+        <Inbox size={32} className="text-slate-400" />
+      </div>
+      <h2 className="mt-5 text-lg font-bold text-slate-800">{title}</h2>
+      <p className="mt-2 text-sm text-slate-500">{description}</p>
+      {children}
+    </div>
+  );
+}
+
 export default function BankSoalPage() {
   const [files, setFiles] = useState<Berkas[]>([]);
-  const [message, setMessage] = useState("Memuat...");
+  const [status, setStatus] = useState<"loading" | "error" | "ready">("loading");
   const [query, setQuery] = useState("");
 
   useEffect(() => {
@@ -24,9 +49,9 @@ export default function BankSoalPage() {
         if (!res.ok) throw new Error();
         const rows: Berkas[] = await res.json();
         setFiles(rows);
-        setMessage(rows.length ? "" : "Belum ada berkas soal.");
+        setStatus("ready");
       })
-      .catch(() => setMessage("Gagal memuat berkas soal."));
+      .catch(() => setStatus("error"));
   }, []);
 
   // Semua kata yang diketik harus ada di mapel, nama berkas, atau kelas
@@ -66,10 +91,40 @@ export default function BankSoalPage() {
         </Link>
       </div>
 
-      {message && <p className="text-sm text-slate-500">{message}</p>}
+      {status === "loading" && <p className="text-sm text-slate-500">Memuat...</p>}
 
-      {!message && filtered.length === 0 && (
-        <p className="text-sm text-slate-500">Tidak ada berkas yang cocok dengan pencarian.</p>
+      {status === "error" && (
+        <EmptyState
+          title="Gagal memuat berkas soal"
+          description="Periksa koneksi, lalu coba muat ulang halaman."
+        >
+          <button type="button" onClick={() => window.location.reload()} className={buttonClass}>
+            Muat ulang
+          </button>
+        </EmptyState>
+      )}
+
+      {status === "ready" && files.length === 0 && (
+        <EmptyState
+          title="Belum ada berkas soal"
+          description="Impor berkas soal pertama untuk mengisi bank soal."
+        >
+          <Link href="/import" className={buttonClass}>
+            <Upload size={17} />
+            Impor Soal
+          </Link>
+        </EmptyState>
+      )}
+
+      {status === "ready" && files.length > 0 && filtered.length === 0 && (
+        <EmptyState
+          title="Berkas tidak ditemukan"
+          description="Coba gunakan kata kunci yang berbeda."
+        >
+          <button type="button" onClick={() => setQuery("")} className={buttonClass}>
+            Reset pencarian
+          </button>
+        </EmptyState>
       )}
 
       {subjects.map((subject) => (
