@@ -3,6 +3,7 @@ import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { getPool } from "@/lib/db";
 import { getImportUser } from "@/lib/import/auth";
 import { BATAS, SEKARANG } from "@/lib/siswa-ujian";
+import { KELAS_SQL } from "@/lib/label-kelas";
 
 /** POKJA, pembuat ujian, atau guru pengampu. */
 async function cekAkses(request: Request) {
@@ -11,7 +12,7 @@ async function cekAkses(request: Request) {
 
   const id = new URL(request.url).searchParams.get("id") ?? "";
   const [rows] = await getPool().query<RowDataPacket[]>(
-    `SELECT COALESCE(s.name, e.title) AS subject, c.name AS className, e.exam_type AS type,
+    `SELECT COALESCE(s.name, e.title) AS subject, ${KELAS_SQL} AS className, e.exam_type AS type,
             DATE_FORMAT(e.start_at, '%d-%m-%Y') AS date,
             CONCAT(DATE_FORMAT(e.start_at, '%H:%i'), ' - ', COALESCE(DATE_FORMAT(e.end_at, '%H:%i'), '?'), ' WIB') AS time,
             CASE WHEN e.status <> 'PUBLISHED' THEN 'Draf'

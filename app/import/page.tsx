@@ -15,6 +15,7 @@ import PeriksaSoal, {
   type Penanda,
   type PilihanIdentitas,
 } from "./periksa-soal";
+import { labelKelas } from "@/lib/label-kelas";
 
 /* ───────────────────────── Types (sama seperti sebelumnya) ───────────────────────── */
 
@@ -487,7 +488,10 @@ function ImportPageContent() {
       level,
       catatan: level === "GREEN" ? catatanSoal(f.catatan) : f.catatan,
       mapel: identitasOptions.subjects.find((s) => s.id === v?.subject_id)?.name ?? f.mapel,
-      kelas: identitasOptions.classes.find((c) => c.id === v?.class_id)?.name ?? f.kelas,
+      kelas: (() => {
+        const c = identitasOptions.classes.find((c) => c.id === v?.class_id);
+        return c ? labelKelas(c) : f.kelas;
+      })(),
       jenis: v?.exam_type || f.jenis,
       guru: identitasOptions.teachers.find((t) => t.id === v?.teacher_id)?.full_name ?? f.guru,
     };
@@ -841,22 +845,26 @@ function ImportPageContent() {
       {showBar && (
         <div className="imp-bar">
           <div className="imp-bar-in">
-            <button
-              type="button"
-              className="imp-btn green"
-              disabled={busy || greenCount === 0}
-              onClick={() => submitImport(false, "GREEN")}
-            >
-              Simpan ({greenCount}) file siap
-            </button>
-            <button
-              type="button"
-              className="imp-btn navy"
-              disabled={busy || greenCount + yellowCount === 0}
-              onClick={() => submitImport(false, "GREEN_YELLOW")}
-            >
-              Simpan semua yang bisa ({greenCount + yellowCount})
-            </button>
+            {(greenCount > 0 || yellowCount === 0) && (
+              <button
+                type="button"
+                className="imp-btn green"
+                disabled={busy || greenCount === 0}
+                onClick={() => submitImport(false, "GREEN")}
+              >
+                Simpan {greenCount} file siap
+              </button>
+            )}
+            {yellowCount > 0 && (
+              <button
+                type="button"
+                className="imp-btn navy"
+                disabled={busy}
+                onClick={() => submitImport(false, "GREEN_YELLOW")}
+              >
+                Simpan semua yang bisa ({greenCount + yellowCount})
+              </button>
+            )}
           </div>
           <p className="imp-bar-note">
             {jumlahDitandai > 0

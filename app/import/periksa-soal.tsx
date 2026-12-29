@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { InlineMath } from "react-katex";
 import "katex/dist/katex.min.css";
+import { labelKelas } from "@/lib/label-kelas";
 
 /* ───────────────────────── Tipe data ─────────────────────────
  * API /api/import (dry run) perlu mengirim `butir` di tiap file:
@@ -842,7 +843,7 @@ function Identitas({
           required
           options={safeOptions.classes.map((kelas) => ({
             id: kelas.id,
-            label: `${kelas.name} — ${kelas.grade}`,
+            label: labelKelas(kelas),
           }))}
           onChange={(v) => onChange("class_id", v)}
         />

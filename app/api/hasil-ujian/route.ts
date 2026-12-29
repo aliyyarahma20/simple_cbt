@@ -3,6 +3,7 @@ import type { RowDataPacket } from "mysql2";
 
 import { getPool } from "@/lib/db";
 import { getImportUser } from "@/lib/import/auth";
+import { KELAS_SQL } from "@/lib/label-kelas";
 
 type QuestionRow = RowDataPacket & {
   id: string;
@@ -103,7 +104,7 @@ export async function GET(request: Request) {
            e.id,
            e.title,
            COALESCE(s.name, e.title) AS subject,
-           COALESCE(c.name, '-') AS className,
+           COALESCE(${KELAS_SQL}, '-') AS className,
            t.full_name AS teacherName,
            CASE e.exam_type
              WHEN 'UTS'   THEN 'UTS'
@@ -253,7 +254,7 @@ export async function GET(request: Request) {
          e.created_by AS createdBy,
          e.teacher_id AS teacherId,
          COALESCE(s.name, e.title) AS subject,
-         COALESCE(c.name, '-') AS className,
+         COALESCE(${KELAS_SQL}, '-') AS className,
          t.full_name AS teacherName,
          CASE e.exam_type
            WHEN 'UTS'   THEN 'UTS'

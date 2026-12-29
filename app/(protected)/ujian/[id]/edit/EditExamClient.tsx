@@ -24,6 +24,7 @@ import {
   Lock,
 } from "lucide-react";
 import MathText from "./MathText";
+import { labelKelas } from "@/lib/label-kelas";
 
 
 type TabType = "informasi" | "soal" | "exam-lock";
@@ -624,7 +625,7 @@ export default function EditExamClient({
                   <option value="">Pilih Kelas</option>
                   {opsi.classes.map((kelas) => (
                     <option key={kelas.id} value={kelas.id}>
-                      {kelas.name}
+                      {labelKelas(kelas)}
                     </option>
                   ))}
                 </select>

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import { getPool } from "@/lib/db";
 import { getImportUser } from "@/lib/import/auth";
+import {KELAS_SQL} from "@/lib/label-kelas";
 
 export async function GET() {
   const user = await getImportUser();
@@ -10,7 +11,7 @@ export async function GET() {
   const [rows] = await getPool().query<RowDataPacket[]>(
     `SELECT b.id, b.exam_id AS examId, b.file_name AS fileName,
             COALESCE(s.name, 'Tanpa Mapel') AS subject,
-            COALESCE(c.name, '-') AS className,
+            COALESCE(${KELAS_SQL}, '-') AS className,
             (SELECT COUNT(*) FROM questions q WHERE q.exam_id = e.id) AS total
      FROM import_batches b
      JOIN exams e ON e.id = b.exam_id

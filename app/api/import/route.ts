@@ -20,6 +20,7 @@ import {
 
 import { isUuid } from "@/lib/import/util";
 import type { Level } from "@/lib/import/types";
+import { KELAS_SQL } from "@/lib/label-kelas";
 
 export async function POST(request: Request) {
   try {
@@ -138,7 +139,7 @@ export async function POST(request: Request) {
            e.duration_minutes,
            e.description,
            COALESCE(s.name, e.title) AS subject,
-           COALESCE(c.name, '-') AS className,
+           COALESCE(${KELAS_SQL}, '-') AS className,
            CASE e.exam_type
              WHEN 'UTS'   THEN 'UTS'
              WHEN 'UAS'   THEN 'UAS'

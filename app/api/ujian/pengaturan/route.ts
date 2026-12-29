@@ -4,6 +4,7 @@ import { getPool } from "@/lib/db";
 import { pastikanToken } from "@/lib/exam-token";
 import { getImportUser } from "@/lib/import/auth";
 import { ambilPengaturan } from "@/lib/exam-lock";
+import { randomUUID } from "crypto";
 
 /** Hanya POKJA atau pembuat ujian. */
 async function cekAkses(request: Request) {
@@ -48,13 +49,13 @@ export async function PUT(request: Request) {
 
     await getPool().query(
       `INSERT INTO exam_settings
-         (exam_id, exam_lock_enabled, tab_switch, fullscreen, window_blur,
+         (id, exam_id, exam_lock_enabled, tab_switch, fullscreen, window_blur,
           copy_paste, right_click, violation_limit, violation_action)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
          exam_lock_enabled = ?, tab_switch = ?, fullscreen = ?, window_blur = ?,
          copy_paste = ?, right_click = ?, violation_limit = ?, violation_action = ?`,
-      [akses.id, ...nilai, ...nilai]
+      [randomUUID(), akses.id, ...nilai, ...nilai]
     );
 
     // Pengaturan tersimpan = ujian siap: terbitkan dan buat link siswa.

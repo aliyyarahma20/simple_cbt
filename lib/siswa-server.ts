@@ -1,6 +1,7 @@
 import jwt from "jsonwebtoken";
 import type { RowDataPacket } from "mysql2";
 import { getPool } from "@/lib/db";
+import { KELAS_SQL } from "./label-kelas";
 
 export const SISWA_COOKIE = "siswa_token";
 
@@ -18,7 +19,7 @@ export async function cariUjian(token: unknown): Promise<UjianDariToken | null> 
 
   const [rows] = await getPool().query<UjianDariToken[]>(
     `SELECT e.id AS examId, t.id AS tokenId,
-            COALESCE(s.name, e.title) AS subject, c.name AS className
+            COALESCE(s.name, e.title) AS subject, ${KELAS_SQL} AS className
      FROM exam_tokens t
      JOIN exams e ON e.id = t.exam_id
      JOIN classes c ON c.id = e.class_id

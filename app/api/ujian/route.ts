@@ -3,6 +3,7 @@ import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { getPool } from "@/lib/db";
 import { getImportUser } from "@/lib/import/auth";
 import { pastikanToken } from "@/lib/exam-token";
+import { KELAS_SQL } from "@/lib/label-kelas";
 
 export async function GET(request: Request) {
   try {
@@ -96,7 +97,7 @@ export async function GET(request: Request) {
         e.teacher_id AS teacherId,
         t.full_name AS teacherName,
         COALESCE(s.name, e.title) AS subject,
-        COALESCE(c.name, '-')     AS className,
+        COALESCE(${KELAS_SQL}, '-') AS className,
         CASE e.exam_type
           WHEN 'UTS'   THEN 'UTS'
           WHEN 'UAS'   THEN 'UAS'
