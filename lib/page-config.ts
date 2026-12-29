@@ -70,6 +70,19 @@ const ROUTES: RouteEntry[] = [
     },
   },
   {
+    path: "/ujian/baru/edit",
+    config: {
+      title: "Tambah Ujian",
+      subtitle: "Lengkapi informasi dasar ujian untuk disimpan sebagai draf",
+      activePage: "Ujian",
+      mobile: {
+        variant: "page",
+        subtitle: "Buat ujian baru",
+        back: () => "/ujian",
+      },
+    },
+  },
+  {
     path: "/ujian/:id/edit",
     config: {
       title: "Edit Ujian",
@@ -93,6 +106,58 @@ const ROUTES: RouteEntry[] = [
       mobile: {
         variant: "page",
         back: ({ id }) => `/ujian/${id}`,
+      },
+    },
+  },
+  {
+    path: "/bank-soal",
+    config: {
+      title: "Bank Soal",
+      subtitle: "Kelola berkas dan kumpulan soal ujian",
+      activePage: "Soal",
+      mobile: {
+        variant: "page",
+        subtitle: "Berkas dan kumpulan soal",
+        back: () => "/dashboard",
+      },
+    },
+  },
+  {
+    path: "/import",
+    config: {
+      title: "Impor Soal",
+      subtitle: "Tambah banyak soal sekaligus dari file",
+      activePage: "Soal",
+      mobile: {
+        variant: "page",
+        subtitle: "Impor dari file DOCX/XLSX/ZIP",
+        back: () => "/bank-soal",
+      },
+    },
+  },
+  {
+    path: "/hasil-ujian",
+    config: {
+      title: "Hasil Ujian",
+      subtitle: "Ringkasan nilai dan jawaban peserta ujian",
+      activePage: "Ujian",
+      mobile: {
+        variant: "page",
+        subtitle: "Nilai dan jawaban peserta",
+        back: () => "/dashboard",
+      },
+    },
+  },
+  {
+    path: "/hasil-ujian/:id",
+    config: {
+      title: "Detail Hasil Ujian",
+      subtitle: "Rekap nilai, jawaban, dan pelanggaran peserta",
+      activePage: "Ujian",
+      mobile: {
+        variant: "page",
+        subtitle: "Rekap nilai & jawaban",
+        back: () => "/hasil-ujian",
       },
     },
   },

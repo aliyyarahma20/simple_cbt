@@ -145,14 +145,18 @@ export default function EditExamClient({
   initialTab = "informasi",
 }: EditExamClientProps) {
 
+  const isNew = id === "baru";
+
   const [reload, setReload] = useState(0);
   const [addPassage, setAddPassage] = useState(false);
 
   const router = useRouter();
 
-  const [activeTab, setActiveTab] = useState<TabType>(initialTab);
+  const [activeTab, setActiveTab] = useState<TabType>(isNew ? "informasi" : initialTab);
 
-  const [exam, setExam] = useState(initialExam);
+  const [exam, setExam] = useState(() =>
+    isNew ? { ...initialExam, duration: 90 } : initialExam
+  );
 
   const [examLockEnabled, setExamLockEnabled] = useState(true);
 
@@ -172,6 +176,7 @@ export default function EditExamClient({
 
   // Muat pengaturan Exam Lock
   useEffect(() => {
+    if (isNew) return;
     const loadLockSettings = async () => {
       try {
         const res = await fetch(`/api/ujian/pengaturan?id=${encodeURIComponent(id)}`, {
@@ -195,7 +200,7 @@ export default function EditExamClient({
       }
     };
     loadLockSettings();
-  }, [id]);
+  }, [id, isNew]);
 
   const [questions, setQuestions] = useState<Question[]>([]);
 
@@ -226,6 +231,7 @@ export default function EditExamClient({
   }, []);
 
   useEffect(() => {
+    if (isNew) return;
     const loadQuestions = async () => {
       const res = await fetch(`/api/ujian?id=${encodeURIComponent(id)}&soal=1`, {
         cache: "no-store",
@@ -234,13 +240,15 @@ export default function EditExamClient({
       else alert("Gagal memuat soal");
     };
     loadQuestions();
-  }, [id, reload]);
+  }, [id, isNew, reload]);
 
-  const [ready, setReady] = useState(false);
+  const [loadedReady, setLoadedReady] = useState(false);
+  const ready = isNew || loadedReady;
   const [saving, setSaving] = useState(false);
   const [savedExam, setSavedExam] = useState<typeof initialExam | null>(null);
 
   useEffect(() => {
+    if (isNew) return;
     const load = async () => {
       try {
         const res = await fetch(`/api/ujian?id=${encodeURIComponent(id)}`, {
@@ -265,14 +273,14 @@ export default function EditExamClient({
         };
         setExam(loadedExam);
         setSavedExam(loadedExam);
-        setReady(true);
+        setLoadedReady(true);
       } catch {
         alert("Gagal memuat data ujian");
       }
     };
 
     load();
-  }, [id]);
+  }, [id, isNew]);
 
   const updateExam = (
     field: keyof typeof initialExam,
@@ -380,27 +388,37 @@ export default function EditExamClient({
 
     setSaving(true);
     try {
-      const res = await fetch(`/api/ujian?id=${encodeURIComponent(id)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          subjectId,
-          subject: opsi.subjects.find((s) => s.id === subjectId)?.name ?? exam.subjectName,
-          classId,
-          className: opsi.classes.find((c) => c.id === classId)?.name ?? exam.className,
-          teacherId: exam.teacherId,
-          type: exam.type,
-          date: exam.date,
-          startTime: exam.startTime,
-          endTime: computedEndTime,
-          duration: exam.duration,
-          description: exam.description.trim(),
-        }),
-      });
+      const payload = {
+        subjectId,
+        subject: opsi.subjects.find((s) => s.id === subjectId)?.name ?? exam.subjectName,
+        classId,
+        className: opsi.classes.find((c) => c.id === classId)?.name ?? exam.className,
+        teacherId: exam.teacherId,
+        type: exam.type,
+        date: exam.date,
+        startTime: exam.startTime,
+        endTime: computedEndTime,
+        duration: exam.duration,
+        description: exam.description.trim(),
+      };
+
+      const res = await fetch(
+        isNew ? "/api/ujian/baru" : `/api/ujian?id=${encodeURIComponent(id)}`,
+        {
+          method: isNew ? "POST" : "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }
+      );
       const data = await res.json();
       if (res.ok) {
-        setSavedExam({ ...exam, subjectId, classId });
-        alert("Perubahan tersimpan");
+        if (isNew && data.id) {
+          alert(data.message ?? "Ujian baru tersimpan sebagai draf");
+          router.replace(`/ujian/${data.id}/edit`);
+        } else {
+          setSavedExam({ ...exam, subjectId, classId });
+          alert("Perubahan tersimpan");
+        }
       } else {
         alert(data.message);
       }
@@ -466,25 +484,31 @@ export default function EditExamClient({
             Daftar Ujian
           </button>
           <span>/</span>
-          <button
-            onClick={() => router.push(`/ujian/${id}`)}
-            className="hover:text-[#15395D]"
-          >
-            Detail Ujian
-          </button>
-          <span>/</span>
+          {!isNew && (
+            <>
+              <button
+                onClick={() => router.push(`/ujian/${id}`)}
+                className="hover:text-[#15395D]"
+              >
+                Detail Ujian
+              </button>
+              <span>/</span>
+            </>
+          )}
           <span className="font-medium text-[#15395D]">
-            Edit Ujian
+            {isNew ? "Tambah Ujian" : "Edit Ujian"}
           </span>
         </div>
 
         {/* PAGE TITLE */}
         <div>
           <h2 className="text-xl font-bold sm:text-2xl">
-            Edit Pengaturan Ujian
+            {isNew ? "Tambah Ujian Baru" : "Edit Pengaturan Ujian"}
           </h2>
           <p className="mt-1 text-sm text-slate-500">
-            Kelola informasi, soal, dan keamanan pelaksanaan ujian.
+            {isNew
+              ? "Lengkapi informasi dasar ujian untuk menyimpannya sebagai draf."
+              : "Kelola informasi, soal, dan keamanan pelaksanaan ujian."}
           </p>
         </div>
 
@@ -1125,7 +1149,7 @@ export default function EditExamClient({
         {/* FOOTER ACTIONS */}
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
           <button
-            onClick={() => router.push(`/ujian/${id}`)}
+            onClick={() => router.push(isNew ? "/ujian" : `/ujian/${id}`)}
             className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#DCE6F0] bg-white px-5 py-3 text-sm font-medium text-slate-600 hover:bg-slate-50"
           >
             <ArrowLeft size={17} />

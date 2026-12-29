@@ -587,27 +587,6 @@ function DataMasterContent() {
         </div>
       </section>
 
-      {/* LINK KE MANAJEMEN AKUN */}
-      <Link
-        href="/pengguna"
-        className="flex items-center justify-between gap-4 rounded-[18px] border border-[#E5EDF5] bg-white px-5 py-4 shadow-[0_6px_20px_rgba(21,57,93,0.04)] transition hover:border-[#B9D1EA] hover:bg-[#F8FBFF]"
-      >
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-[#EAF3FC] text-[#2677C7] flex items-center justify-center shrink-0">
-            <Users size={20} />
-          </div>
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-[#15395D]">
-              Kelola Akun Guru & POKJA
-            </p>
-            <p className="text-xs text-slate-400">
-              Manajemen akun pengguna, role, password, dan status aktif kini ada di halaman Manajemen Akun.
-            </p>
-          </div>
-        </div>
-        <ArrowRight size={18} className="text-slate-400 shrink-0" />
-      </Link>
-
       {/* MODAL TAMBAH / EDIT */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">

@@ -10,8 +10,19 @@ export async function GET(request: Request) {
 
     if (id && new URL(request.url).searchParams.has("soal")) {
         // wajib login, karena kunci jawaban ikut dikirim
-        if (!(await getImportUser())) {
+        const user = await getImportUser();
+        if (!user) {
             return NextResponse.json({ message: "Tidak punya akses" }, { status: 401 });
+        }
+
+        const [allowed] = await getPool().query<RowDataPacket[]>(
+            `SELECT id FROM exams
+             WHERE id = ? AND (? = 'POKJA' OR created_by = ? OR teacher_id = ?)
+             LIMIT 1`,
+            [id, user.role, user.id, user.id]
+        );
+        if (!allowed.length) {
+            return NextResponse.json({ message: "Tidak punya akses ke ujian ini" }, { status: 403 });
         }
 
         const [questions] = await getPool().query<RowDataPacket[]>(
@@ -118,10 +129,16 @@ export async function GET(request: Request) {
       LEFT JOIN subjects s ON s.id = e.subject_id
       LEFT JOIN classes  c ON c.id = e.class_id
       LEFT JOIN users    t ON t.id = e.teacher_id
-      WHERE ${id ? "e.id = ?" : "(e.status <> 'DRAFT' OR ? = 'POKJA' OR e.created_by = ?)"}
+      WHERE ${
+        id
+          ? "e.id = ? AND (? = 'POKJA' OR e.created_by = ? OR e.teacher_id = ?)"
+          : "(? = 'POKJA' OR e.created_by = ? OR e.teacher_id = ?)"
+      }
       ORDER BY e.start_at
       `,
-      id ? [user.id, user.id, user.role, id] : [user.id, user.id, user.role, user.role, user.id]
+      id
+        ? [user.id, user.id, user.role, id, user.role, user.id, user.id]
+        : [user.id, user.id, user.role, user.role, user.id, user.id]
     );
 
     if (!id) return NextResponse.json(rows);

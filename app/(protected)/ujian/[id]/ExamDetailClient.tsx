@@ -56,7 +56,11 @@ export default function ExamDetailClient({ id }: ExamDetailClientProps) {
   const ActionIcon = isLive ? Square : isDone ? ClipboardList : Play;
 
   const handleExamAction = () => {
-    const feature = isLive ? "mengakhiri ujian" : isDone ? "hasil ujian" : "memulai ujian";
+    if (isDone) {
+      router.push(`/hasil-ujian/${exam.id}`);
+      return;
+    }
+    const feature = isLive ? "mengakhiri ujian" : "memulai ujian";
     alert(`Fitur ${feature} akan dikembangkan selanjutnya.`);
   };
 
@@ -255,13 +259,22 @@ export default function ExamDetailClient({ id }: ExamDetailClientProps) {
 
         <div className="mt-5 flex w-full flex-col gap-2 sm:mt-0 sm:w-auto">
           {isLive && (
-            <button
-              onClick={() => router.push(`/ujian/${exam.id}/pemantauan`)}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#15395D] bg-white px-5 py-3 text-sm font-semibold text-[#15395D] transition hover:bg-[#F0F5FA] sm:w-auto"
-            >
-              <Users size={17} />
-              Pantau Ujian
-            </button>
+            <>
+              <button
+                onClick={() => router.push(`/ujian/${exam.id}/pemantauan`)}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#15395D] bg-white px-5 py-3 text-sm font-semibold text-[#15395D] transition hover:bg-[#F0F5FA] sm:w-auto"
+              >
+                <Users size={17} />
+                Pantau Ujian
+              </button>
+              <button
+                onClick={() => router.push(`/hasil-ujian/${exam.id}`)}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#DCE6F0] bg-white px-5 py-3 text-sm font-semibold text-[#15395D] transition hover:bg-[#F5F8FC] sm:w-auto"
+              >
+                <ClipboardList size={17} />
+                Hasil Ujian
+              </button>
+            </>
           )}
           <button
             onClick={handleExamAction}

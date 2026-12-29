@@ -9,7 +9,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useRouter } from "next/navigation";
 
 import { apiRequest } from "@/lib/api";
 
@@ -56,8 +55,6 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 // ==========================================
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const router = useRouter();
-
   const [user, setUser] = useState<AuthUser | null>(null);
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [error, setError] = useState("");
@@ -117,8 +114,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       await apiRequest("/api/auth/logout", { method: "POST" });
 
-      router.replace("/");
-      router.refresh();
+      setUser(null);
+      // Hard navigation supaya state & Next.js router cache akun sebelumnya benar-benar bersih
+      window.location.replace("/");
     } catch (err) {
       console.error("Logout error:", err);
 
@@ -127,10 +125,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           ? err.message
           : "Gagal melakukan logout. Silakan coba lagi."
       );
-
+    } finally {
       setIsLoggingOut(false);
     }
-  }, [isLoggingOut, router]);
+  }, [isLoggingOut]);
 
   const value = useMemo<AuthContextValue>(() => {
     const roleLabel = user?.role === "POKJA" ? "POKJA" : "Guru";

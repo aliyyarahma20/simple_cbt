@@ -140,6 +140,7 @@ export default function DashboardPage() {
       "Buat Ujian": "/ujian",
       "Bank Soal": "/bank-soal",
       "Impor Massal": "/import",
+      "Hasil Ujian": "/hasil-ujian",
     };
 
     if (routes[label]) {

@@ -70,6 +70,7 @@ export default function ProfilePage() {
 
         {/* LOGOUT (hanya mobile, desktop memakai tombol di Sidebar) */}
         <button
+          type="button"
           onClick={logout}
           disabled={isLoggingOut}
           className="lg:hidden flex w-full items-center justify-center gap-2 rounded-xl border border-red-200 bg-white px-5 py-3.5 text-sm font-semibold text-red-500 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60"

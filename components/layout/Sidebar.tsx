@@ -35,6 +35,7 @@ const routes: Record<string, string> = {
   Beranda: "/dashboard",
   Ujian: "/ujian",
   "Bank Soal": "/bank-soal",
+  "Hasil Ujian": "/hasil-ujian",
   "Mata Pelajaran": "/data-master?tab=mapel",
   "Kelas & Jurusan": "/data-master?tab=kelas",
   "Manajemen Akun": "/pengguna",
@@ -158,6 +159,7 @@ function SidebarContent({
       {/* LOGOUT */}
       <div className="p-5 border-t border-slate-100">
         <button
+          type="button"
           onClick={onLogout}
           disabled={isLoggingOut}
           className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-red-500 hover:bg-red-50 transition disabled:opacity-60 disabled:cursor-not-allowed"

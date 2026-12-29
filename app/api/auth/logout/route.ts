@@ -9,7 +9,15 @@ export async function POST(request: Request) {
       message: "Logout berhasil.",
     });
 
-    response.cookies.delete("auth_token");
+    response.cookies.set({
+      name: "auth_token",
+      value: "",
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 0,
+    });
 
     return response;
   } catch (error) {

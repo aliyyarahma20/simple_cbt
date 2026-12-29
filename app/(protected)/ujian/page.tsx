@@ -62,11 +62,8 @@ export default function ExamListPage() {
   const [showFilter, setShowFilter] = useState(false);
   const [selectedClass, setSelectedClass] = useState("Semua Kelas");
 
-  const createExam = async () => {
-    const res = await fetch("/api/ujian/baru", { method: "POST" });
-    const data = await res.json();
-    if (res.ok) router.push(`/ujian/${data.id}/edit`);
-    else alert(data.message);
+  const createExam = () => {
+    router.push("/ujian/baru/edit");
   };
 
   useEffect(() => {
